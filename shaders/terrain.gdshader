@@ -1,0 +1,125 @@
+shader_type spatial;
+render_mode diffuse_burley, specular_schlick_ggx;
+// Ground shading for the terrain mesh. Everything is procedural:
+//  - grass with large-scale colour variation, dry patches and fine detail
+//  - farmland: a patchwork of crop fields with furrows and hedgerows
+//  - rock on steep slopes and high ground (triplanar), snow on the peaks
+//  - mud at the water's edge, mown grass around the airfield
+// Vertex COLOR carries masks: r = farmland, g = shore, b = airfield lawn,
+// a = 1 - forest canopy (so a plain white vertex colour means "no forest").
+
+uniform sampler2D detail : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D detail_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D macro : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float water_level = -1.5;
+uniform float rock_height = 360.0;   // bare rock takes over above this
+uniform float snow_height = 560.0;   // snow line
+
+varying vec3 wpos;
+varying vec3 wnrm;
+
+void vertex() {
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wnrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
+
+float hash(vec2 p) {
+	p = fract(p * vec2(123.34, 456.21));
+	p += dot(p, p + 45.32);
+	return fract(p.x * p.y);
+}
+
+vec3 crop_color(float id) {
+	if (id < 0.16) return vec3(0.74, 0.64, 0.36);  // ripe wheat
+	if (id < 0.32) return vec3(0.34, 0.47, 0.18);  // young crop
+	if (id < 0.48) return vec3(0.45, 0.54, 0.24);  // pasture
+	if (id < 0.60) return vec3(0.42, 0.32, 0.22);  // ploughed
+	if (id < 0.72) return vec3(0.63, 0.59, 0.42);  // stubble
+	if (id < 0.86) return vec3(0.25, 0.38, 0.14);  // maize / dark green
+	return vec3(0.56, 0.55, 0.31);                 // hay
+}
+
+// rgb = field colour, a = hedgerow coverage.
+vec4 fields(vec2 p) {
+	// Field orientation drifts slowly across the map.
+	float ang = 0.4 + (texture(macro, p / 14000.0).r - 0.5) * 0.6;
+	vec2 q = mat2(vec2(cos(ang), -sin(ang)), vec2(sin(ang), cos(ang))) * p;
+	float row_w = 150.0;
+	float row = floor(q.y / row_w);
+	float len = 110.0 + 260.0 * hash(vec2(row, 3.0));
+	float off = hash(vec2(row, 11.0)) * len;
+	float u = (q.x + off) / len;
+	float col = floor(u);
+	float id = hash(vec2(row, col));
+	vec2 f = vec2(fract(u) * len, fract(q.y / row_w) * row_w);
+	float edge = min(min(f.x, len - f.x), min(f.y, row_w - f.y));
+
+	vec3 c = crop_color(id);
+	// Furrows / crop rows, faded out before they alias.
+	float along = hash(vec2(col, row + 5.0)) > 0.5 ? q.x : q.y;
+	float fw = fwidth(along);
+	c *= 1.0 + 0.08 * sin(along * 6.2832 / 3.5) * clamp(1.0 - fw / 1.5, 0.0, 1.0);
+	// Hedgerows on most field boundaries.
+	float fe = max(fwidth(edge), 0.001);
+	float hedge = (1.0 - smoothstep(1.4 - fe, 1.4 + fe, edge)) * step(0.3, hash(vec2(row, col + 77.0)));
+	// Gaps for gates and missing stretches.
+	hedge *= smoothstep(0.3, 0.45, texture(detail, p / 90.0).r);
+	return vec4(c, hedge);
+}
+
+void fragment() {
+	vec2 p = wpos.xz;
+	float d_fine = texture(detail, p / 31.0).r;
+	float d_mid = texture(detail, p / 230.0).r;
+	float m = texture(macro, p / 3100.0).r;
+	// Extra fine grain that only shows up close to the ground.
+	float near = 1.0 - smoothstep(30.0, 250.0, length(VERTEX));
+	float d_near = mix(1.0, 0.8 + 0.4 * texture(detail, p / 3.7).r, near);
+
+	// Natural grass.
+	vec3 grass = mix(vec3(0.21, 0.33, 0.12), vec3(0.37, 0.45, 0.19), smoothstep(0.3, 0.7, m));
+	grass = mix(grass, vec3(0.45, 0.43, 0.26), smoothstep(0.62, 0.8, d_mid) * 0.6);
+	grass *= 0.82 + 0.36 * d_fine;
+
+	// Mown airfield grass, striped along the runway.
+	float stripe = mod(floor(wpos.x / 9.0), 2.0);
+	vec3 lawn = vec3(0.29, 0.45, 0.15) * (0.94 + 0.1 * stripe) * (0.9 + 0.2 * d_fine);
+	vec3 col = mix(grass, lawn, COLOR.b);
+
+	// Farmland.
+	vec4 fld = fields(p);
+	vec3 farm = fld.rgb * (0.86 + 0.28 * d_fine) * (0.92 + 0.16 * d_mid);
+	farm = mix(farm, vec3(0.17, 0.27, 0.11) * (0.8 + 0.4 * d_fine), fld.a * 0.85);
+	col = mix(col, farm, COLOR.r);
+
+	// Mud and silt at the water's edge, darker below the waterline.
+	vec3 mud = mix(vec3(0.44, 0.40, 0.29), vec3(0.24, 0.22, 0.17), smoothstep(0.0, -1.5, wpos.y - water_level));
+	col = mix(col, mud * (0.85 + 0.3 * d_fine), COLOR.g);
+
+	// Forest canopy: seen from a distance, forests read as dark, mottled green.
+	float canopy = 1.0 - COLOR.a;
+	vec3 forest = mix(vec3(0.09, 0.17, 0.08), vec3(0.16, 0.25, 0.11), d_mid) * (0.75 + 0.5 * d_fine);
+	col = mix(col, forest, canopy * 0.9);
+
+	// Rock: triplanar so cliffs are not smeared.
+	vec3 bw = pow(abs(wnrm), vec3(4.0));
+	bw /= (bw.x + bw.y + bw.z);
+	float r_tex = texture(detail, wpos.zy / 17.0).r * bw.x
+		+ texture(detail, wpos.xz / 17.0).r * bw.y
+		+ texture(detail, wpos.xy / 17.0).r * bw.z;
+	vec3 rock = mix(vec3(0.33, 0.31, 0.29), vec3(0.56, 0.53, 0.48), r_tex) * (0.9 + 0.2 * d_mid);
+	float rock_amt = smoothstep(0.84, 0.70, wnrm.y + (d_mid - 0.5) * 0.15);
+	rock_amt = max(rock_amt, smoothstep(rock_height, rock_height + 120.0, wpos.y + (d_mid - 0.5) * 120.0) * 0.85);
+	col = mix(col, rock, rock_amt);
+
+	// Snow on the peaks, only where it can settle.
+	float snow = smoothstep(snow_height, snow_height + 80.0, wpos.y + (d_mid - 0.5) * 160.0)
+		* smoothstep(0.5, 0.7, wnrm.y + (d_fine - 0.5) * 0.2);
+	col = mix(col, vec3(0.92, 0.93, 0.96), snow);
+
+	ALBEDO = pow(col * d_near, vec3(2.2));
+	ROUGHNESS = mix(0.95, 0.5, snow);
+	SPECULAR = 0.3;
+	NORMAL_MAP = texture(detail_normal, p / 23.0).rgb;
+	NORMAL_MAP_DEPTH = mix(0.9, 0.0, smoothstep(80.0, 700.0, length(VERTEX))) * (1.0 - 0.5 * COLOR.r);
+}

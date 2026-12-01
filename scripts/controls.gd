@@ -1,0 +1,68 @@
+extends Node
+## Autoload that registers the input map in code, so the bindings are easy to
+## read and edit here. Remapping in Project Settings > Input Map also works;
+## any action already defined there is left alone and only gets these as extras.
+##
+## Joystick axis numbers vary by device. These defaults suit an Xbox-style
+## gamepad or a basic stick. On a HOTAS, check axis numbers with a joystick
+## tester and change them below (or set Aircraft.throttle_axis for an absolute
+## throttle lever).
+
+func _ready() -> void:
+	# Primary flight controls. Stick back = nose up.
+	_add("pitch_up", [_key(KEY_S), _key(KEY_DOWN), _axis(JOY_AXIS_LEFT_Y, 1.0)])
+	_add("pitch_down", [_key(KEY_W), _key(KEY_UP), _axis(JOY_AXIS_LEFT_Y, -1.0)])
+	_add("roll_left", [_key(KEY_A), _key(KEY_LEFT), _axis(JOY_AXIS_LEFT_X, -1.0)])
+	_add("roll_right", [_key(KEY_D), _key(KEY_RIGHT), _axis(JOY_AXIS_LEFT_X, 1.0)])
+	_add("yaw_left", [_key(KEY_Q), _axis(JOY_AXIS_RIGHT_X, -1.0)])
+	_add("yaw_right", [_key(KEY_E), _axis(JOY_AXIS_RIGHT_X, 1.0)])
+
+	# Throttle (incremental). Triggers on a gamepad.
+	_add("throttle_up", [_key(KEY_SHIFT), _key(KEY_EQUAL), _axis(JOY_AXIS_TRIGGER_RIGHT, 1.0)])
+	_add("throttle_down", [_key(KEY_CTRL), _key(KEY_MINUS), _axis(JOY_AXIS_TRIGGER_LEFT, 1.0)])
+
+	# Elevator trim.
+	_add("trim_up", [_key(KEY_BRACKETRIGHT), _btn(JOY_BUTTON_DPAD_DOWN)])
+	_add("trim_down", [_key(KEY_BRACKETLEFT), _btn(JOY_BUTTON_DPAD_UP)])
+
+	# Systems.
+	_add("brakes", [_key(KEY_B), _key(KEY_SPACE), _btn(JOY_BUTTON_A)])
+	_add("flaps_down", [_key(KEY_F), _btn(JOY_BUTTON_RIGHT_SHOULDER)])
+	_add("flaps_up", [_key(KEY_G), _btn(JOY_BUTTON_LEFT_SHOULDER)])
+	_add("camera_toggle", [_key(KEY_C), _btn(JOY_BUTTON_Y)])
+	_add("reset_runway", [_key(KEY_R), _btn(JOY_BUTTON_BACK)])
+	_add("reset_air", [_key(KEY_T), _btn(JOY_BUTTON_START)])
+	_add("weather", [_key(KEY_V), _btn(JOY_BUTTON_LEFT_STICK)])
+	_add("stick_sensitivity", [_key(KEY_X), _btn(JOY_BUTTON_RIGHT_STICK)])
+	_add("quit", [_key(KEY_ESCAPE)])
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("quit"):
+		get_tree().quit()
+
+
+func _add(action: StringName, events: Array, deadzone := 0.12) -> void:
+	if not InputMap.has_action(action):
+		InputMap.add_action(action, deadzone)
+	for e in events:
+		InputMap.action_add_event(action, e)
+
+
+func _key(code: Key) -> InputEventKey:
+	var e := InputEventKey.new()
+	e.physical_keycode = code
+	return e
+
+
+func _axis(axis: JoyAxis, value: float) -> InputEventJoypadMotion:
+	var e := InputEventJoypadMotion.new()
+	e.axis = axis
+	e.axis_value = value
+	return e
+
+
+func _btn(button: JoyButton) -> InputEventJoypadButton:
+	var e := InputEventJoypadButton.new()
+	e.button_index = button
+	return e
