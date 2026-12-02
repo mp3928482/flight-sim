@@ -85,11 +85,11 @@ func _ready() -> void:
 
 	var help := Label.new()
 	_help = help
-	help.text = "W/S pitch · A/D roll · Q/E rudder · Shift/Ctrl throttle · [ ] trim · F/G flaps · B brakes · C camera · V weather · X stick feel · M sound · Tab map · N destination · P autopilot (PgUp/PgDn alt, , . hdg) · R runway · T air start"
+	help.text = "W/S pitch · A/D roll · Q/E rudder · Shift/Ctrl throttle · [ ] trim · F/G flaps · B brakes · C camera · V weather · X stick feel · M sound · L day/night · R runway · T air start\nTab map · N destination · P autopilot hold · H fly to destination · PgUp/PgDn alt · , . hdg"
 	help.add_theme_font_size_override("font_size", 14)
 	help.add_theme_color_override("font_color", Color(1, 1, 1, 0.7))
 	help.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-	help.position += Vector2(16, -30)
+	help.position += Vector2(16, -50)
 	add_child(help)
 
 

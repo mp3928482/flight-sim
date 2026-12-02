@@ -10,7 +10,7 @@ extends Node3D
 ## here and reopen the scene to see the result.
 ## Axes: -Z = nose, +Y = up, +X = right wing. The origin is the centre of gravity.
 
-enum { BODY, SKIN, ACCENT, GLASS, DARK, INTERIOR, METAL, PROP, TIP, PANEL }
+enum { BODY, SKIN, ACCENT, GLASS, DARK, INTERIOR, METAL, PROP, TIP, PANEL, ACCENT_RED }
 
 const FUS_SEGMENTS := 48
 const FUS_SQUARENESS := 2.6   # superellipse exponent: 2 = ellipse, higher = boxier
@@ -42,9 +42,17 @@ var _yokes: Array[Node3D] = []
 var _disc_mat: StandardMaterial3D
 var _beacon_mat: StandardMaterial3D
 var _time := 0.0
+var _cockpit_panel: Node3D
+var _viewports: Array[SubViewport] = []
+var _gauge_mats: Array[StandardMaterial3D] = []
+var _flood: OmniLight3D
+var _throttle_knob: Node3D
+var _flap_knob: Node3D
+var _cockpit_on := true
 
 
 func _ready() -> void:
+	add_to_group("night_aware")
 	_make_materials()
 	_build_fuselage()
 	_build_wing()
@@ -69,6 +77,17 @@ func update_visuals(elevator: float, aileron: float, rudder: float, flap: float,
 	for y in _yokes:
 		y.position.z = y.get_meta("base_z") + yoke_pitch * 0.08
 		y.rotation.z = -yoke_roll * deg_to_rad(40.0)
+	if _throttle_knob:
+		_throttle_knob.position.z = (1.0 - throttle) * 0.05  # pulled out = idle
+	if _flap_knob:
+		_flap_knob.position.y = -0.16 - clampf(flap / deg_to_rad(30.0), 0.0, 1.0) * 0.08
+	# The panel textures only need redrawing while you are in the cockpit.
+	var cam := get_viewport().get_camera_3d()
+	var inside: bool = Engine.is_editor_hint() or (cam != null and cam.get("cockpit_view") == true)
+	if inside != _cockpit_on:
+		_cockpit_on = inside
+		for vp in _viewports:
+			vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if inside else SubViewport.UPDATE_DISABLED
 	# The real prop turns 600-2700 rpm. Show a slow visual spin plus a blurred disc.
 	propeller.rotate_z(-lerpf(4.0, 7.0, throttle) * TAU * delta)
 	# The engine is always running, so the blades are drawn as a translucent blur.
@@ -135,9 +154,13 @@ func _make_materials() -> void:
 	var lining := ShaderMaterial.new()
 	lining.shader = skin_shader
 	lining.set_shader_parameter("interior", true)
-	lining.set_shader_parameter("paint", Color(0.2, 0.2, 0.22))
+	lining.set_shader_parameter("paint", Color(0.34, 0.32, 0.3))  # warm grey cabin lining
 	lining.set_shader_parameter("roughness", 0.9)
-	_mats[PANEL] = _mat(Color(0.1, 0.1, 0.11), 0.7)
+	_mats[PANEL] = _mat(Color(0.12, 0.12, 0.13), 0.75)
+	_mats[PANEL].albedo_texture = Scenery.noise_texture(0.5, 2, false, 91)
+	_mats[PANEL].uv1_triplanar = true
+	_mats[PANEL].uv1_scale = Vector3.ONE * 6.0
+	_mats[ACCENT_RED] = _mat(Color(0.75, 0.08, 0.06), 0.5)
 	_mats[INTERIOR] = lining
 	var glass := _mat(Color(0.1, 0.14, 0.18, 0.3), 0.04)
 	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -475,75 +498,320 @@ func _light(pos: Vector3, color: Color) -> StandardMaterial3D:
 
 # ---------------------------------------------------------------- cockpit
 
+const PANEL_Z := -1.66
+const PANEL_TILT := -10.0   # degrees; the top leans away from the pilot
+const PANEL_TOP := 0.27     # panel-local height of the glareshield edge
+const PANEL_BOTTOM := -0.40
+
+
 func _build_cockpit() -> void:
 	var panel := Node3D.new()
 	panel.name = "Panel"
-	panel.position = Vector3(0, 0.0, -1.66)
-	panel.rotation_degrees.x = -12.0
+	panel.position = Vector3(0, 0.0, PANEL_Z)
+	panel.rotation_degrees.x = PANEL_TILT
 	add_child(panel)
-	# Sized to stay inside the fuselage skin where the windshield meets the cowling.
-	_box(panel, Vector3(0.88, 0.38, 0.06), Vector3.ZERO, PANEL)
-	_box(panel, Vector3(0.8, 0.03, 0.16), Vector3(0, 0.2, -0.05), PANEL)    # glareshield
-	_box(panel, Vector3(0.18, 0.3, 0.01), Vector3(0.25, -0.01, 0.031), DARK)  # radio stack
-	for k in 4:
-		_box(panel, Vector3(0.14, 0.035, 0.005), Vector3(0.25, 0.1 - k * 0.065, 0.037), METAL)
+	_cockpit_panel = panel
+	# Panel-local axes: +X right, +Y up the panel face, +Z towards the pilot.
+	_build_panel_shell(panel)
 
-	# Six-pack instruments, drawn live into a texture.
+	# Instruments, each drawn live into its own texture. The six-pack sits in front of
+	# the pilot (left seat), the radio stack in the middle.
+	_gauge(panel, "sixpack", Vector2i(1200, 500), 0.44, Vector3(-0.22, 0.095, 0.006))
+	_gauge(panel, "engine", Vector2i(1200, 230), 0.40, Vector3(-0.22, -0.045, 0.006))
+	_gauge(panel, "tach", Vector2i(256, 256), 0.08, Vector3(0.055, 0.14, 0.006))
+	_gauge(panel, "clock", Vector2i(256, 256), 0.065, Vector3(0.055, 0.05, 0.006))
+	_gauge(panel, "radio", Vector2i(600, 800), 0.20, Vector3(0.215, 0.03, 0.006))
+	_gauge(panel, "annun", Vector2i(400, 480), 0.11, Vector3(0.40, 0.085, 0.006))
+
+	_build_switches(panel)
+	_build_engine_controls(panel)
+	_build_compass(panel)
+
+	# Circuit breakers, lower right.
+	for k in 10:
+		var cb := _cyl(panel, 0.006, 0.012, Vector3(0.235 + k * 0.024, -0.135, 0.008), DARK)
+		cb.rotation_degrees.x = 90.0
+	# Glovebox door with its latch.
+	_box(panel, Vector3(0.24, 0.09, 0.01), Vector3(0.37, -0.22, 0.006), PANEL)
+	_box(panel, Vector3(0.05, 0.012, 0.012), Vector3(0.37, -0.185, 0.014), METAL)
+
+	# Cockpit flood light, only on at dusk and at night.
+	_flood = OmniLight3D.new()
+	_flood.position = Vector3(0, 0.62, -1.05)
+	_flood.light_color = Color(1.0, 0.78, 0.6)
+	_flood.light_energy = 0.0
+	_flood.omni_range = 1.4
+	_flood.shadow_enabled = false
+	add_child(_flood)
+
+	_build_yokes()
+	_build_cabin_trim()
+
+
+## Window-sill trim, the door's front seam, an armrest and fresh-air vents on both walls.
+func _build_cabin_trim() -> void:
+	for sgn: float in [-1.0, 1.0]:
+		var prev := Vector3.ZERO
+		var z := -1.74
+		while z <= -0.2:
+			var p := Vector3(sgn * (_wall_x(z, 0.31) - 0.025), 0.31, z)
+			if z > -1.74:
+				_streamlined(prev, p, 0.03, 0.035, DARK, self)
+			prev = p
+			z += 0.08
+		# Door seam, from the floor up to the sill.
+		var seam_z := -1.42
+		_streamlined(Vector3(sgn * (_wall_x(seam_z, -0.3) - 0.022), -0.3, seam_z),
+			Vector3(sgn * (_wall_x(seam_z, 0.3) - 0.022), 0.3, seam_z), 0.008, 0.012, DARK, self)
+		# Armrest along the door.
+		var ax := sgn * (_wall_x(-0.9, 0.08) - 0.05)
+		_box(self, Vector3(0.06, 0.045, 0.75), Vector3(ax, 0.08, -0.95), PANEL)
+		# Eyeball vent in the corner by the panel.
+		var vent := MeshInstance3D.new()
+		var sph := SphereMesh.new()
+		sph.radius = 0.016
+		sph.height = 0.032
+		sph.material = _mats[METAL]
+		vent.mesh = sph
+		vent.position = Vector3(sgn * (_wall_x(-1.56, 0.22) - 0.03), 0.22, -1.56)
+		add_child(vent)
+		var ring := _cyl(self, 0.022, 0.01, vent.position + Vector3(sgn * 0.008, 0, 0), DARK)
+		ring.rotation_degrees.z = 90.0
+
+
+## Inside wall of the cabin (x > 0) at a station and height.
+func _wall_x(z: float, y: float) -> float:
+	var s := _fus_at(z)
+	var cy := (s.x + s.y) * 0.5
+	var hh := (s.x - s.y) * 0.5
+	var u := clampf(absf((y - cy) / hh), 0.0, 0.999)
+	return s.z * pow(1.0 - pow(u, FUS_SQUARENESS), 1.0 / FUS_SQUARENESS) - 0.02
+
+
+## The panel face, cut to fit the fuselage, with a padded glareshield along the top.
+func _build_panel_shell(panel: Node3D) -> void:
+	var outline := PackedVector2Array()
+	var steps := 14
+	for k in steps + 1:  # left edge, bottom to top
+		var y := lerpf(PANEL_BOTTOM, PANEL_TOP, float(k) / steps)
+		outline.append(Vector2(-_panel_half_width(y), y))
+	for k in range(steps, -1, -1):  # right edge, top to bottom
+		var y := lerpf(PANEL_BOTTOM, PANEL_TOP, float(k) / steps)
+		outline.append(Vector2(_panel_half_width(y), y))
+	var tri := Geometry2D.triangulate_polygon(outline)
+	var tools := {}
+	var n := Vector3(0, 0, 1)
+	for i in range(0, tri.size(), 3):
+		var p := [outline[tri[i]], outline[tri[i + 1]], outline[tri[i + 2]]]
+		_tri(tools, PANEL, [Vector3(p[0].x, p[0].y, 0), Vector3(p[1].x, p[1].y, 0),
+			Vector3(p[2].x, p[2].y, 0)], [n, n, n], Vector3.ZERO)
+	_commit(tools, panel, "Face")
+
+	# Glareshield: a rounded hood, swept across the panel.
+	var w := _panel_half_width(PANEL_TOP + 0.02) - 0.01
+	var prof := [Vector2(-0.006, 0.0), Vector2(0.022, 0.012), Vector2(0.03, 0.045), Vector2(0.024, 0.075),
+		Vector2(0.004, 0.09), Vector2(-0.03, 0.092), Vector2(-0.04, 0.08), Vector2(-0.04, 0.0)]
+	var rings := []
+	for k in 13:
+		var x := lerpf(-w, w, k / 12.0)
+		# The hood is a little deeper in the middle.
+		var depth := 1.0 - 0.25 * pow(x / w, 2.0)
+		var ring := PackedVector3Array()
+		for q in prof:
+			ring.append(Vector3(x, PANEL_TOP + q.x, q.y * depth))
+		rings.append(ring)
+	var gtools := {}
+	_loft(gtools, rings, DARK, DARK, Vector3.ZERO, Callable(), DARK)
+	_commit(gtools, panel, "Glareshield")
+	# A thin trim strip along the panel's lower edge.
+	_box(panel, Vector3(_panel_half_width(PANEL_BOTTOM + 0.02) * 2.0, 0.02, 0.03),
+		Vector3(0, PANEL_BOTTOM + 0.01, 0.015), DARK)
+
+
+## Half the width of the cabin at a height on the panel, a little inside the skin.
+func _panel_half_width(y: float) -> float:
+	var t := deg_to_rad(PANEL_TILT)
+	var z := PANEL_Z + y * sin(t)
+	var ya := y * cos(t)
+	var s := _fus_at(z)
+	var cy := (s.x + s.y) * 0.5
+	var hh := (s.x - s.y) * 0.5
+	var u := absf((ya - cy) / hh)
+	if u >= 1.0:
+		return 0.05
+	return s.z * pow(1.0 - pow(u, FUS_SQUARENESS), 1.0 / FUS_SQUARENESS) * 0.95
+
+
+func _gauge(panel: Node3D, kind: String, px: Vector2i, width: float, pos: Vector3) -> void:
 	var vp := SubViewport.new()
-	vp.size = Vector2i(1200, 500)
+	vp.size = px
 	vp.disable_3d = true
 	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	var gauges: Control = preload("res://scripts/instruments.gd").new()
-	gauges.size = Vector2(vp.size)
+	var g: Control = preload("res://scripts/instruments.gd").new()
+	g.set("mode", kind)
+	g.size = Vector2(px)
 	if not Engine.is_editor_hint():
-		gauges.set("aircraft", get_parent())
-	vp.add_child(gauges)
+		g.set("aircraft", get_parent())
+	vp.add_child(g)
 	add_child(vp)
+	_viewports.append(vp)
 	var quad := QuadMesh.new()
-	quad.size = Vector2(0.5, 0.5 / 2.4)
-	var qm := StandardMaterial3D.new()
-	qm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	qm.albedo_texture = vp.get_texture()
-	qm.albedo_color = Color(0.85, 0.85, 0.85)
-	quad.material = qm
+	quad.size = Vector2(width, width * px.y / px.x)
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_texture = vp.get_texture()
+	m.albedo_color = Color(0.85, 0.85, 0.85)
+	quad.material = m
+	_gauge_mats.append(m)
 	var qi := MeshInstance3D.new()
+	qi.name = kind.capitalize()
 	qi.mesh = quad
-	qi.position = Vector3(-0.18, 0.0, 0.032)
+	qi.position = pos
+	qi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	panel.add_child(qi)
 
-	# Tachometer between the six-pack and the radio stack.
-	var tvp := SubViewport.new()
-	tvp.size = Vector2i(256, 256)
-	tvp.disable_3d = true
-	tvp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	var tach: Control = preload("res://scripts/instruments.gd").new()
-	tach.set("mode", "tach")
-	tach.size = Vector2(tvp.size)
-	if not Engine.is_editor_hint():
-		tach.set("aircraft", get_parent())
-	tvp.add_child(tach)
-	add_child(tvp)
-	var tquad := QuadMesh.new()
-	tquad.size = Vector2(0.08, 0.08)
-	var tm := qm.duplicate() as StandardMaterial3D
-	tm.albedo_texture = tvp.get_texture()
-	tquad.material = tm
-	var ti := MeshInstance3D.new()
-	ti.mesh = tquad
-	ti.position = Vector3(0.115, 0.05, 0.032)
-	panel.add_child(ti)
 
-	# Pilot and co-pilot yokes.
+## Master switch, ignition key and a row of light switches with labels.
+func _build_switches(panel: Node3D) -> void:
+	var y := -0.125
+	# Ignition: a round lock with a key, far left.
+	var ign := _cyl(panel, 0.016, 0.012, Vector3(-0.44, y, 0.006), METAL)
+	ign.rotation_degrees.x = 90.0
+	_box(panel, Vector3(0.006, 0.026, 0.02), Vector3(-0.44, y, 0.02), DARK)
+	_label(panel, "MAGS", Vector3(-0.44, y + 0.03, 0.004))
+	# Master switch: a red split rocker.
+	for k in 2:
+		_box(panel, Vector3(0.014, 0.03, 0.014), Vector3(-0.395 + k * 0.016, y, 0.009), ACCENT_RED)
+	_label(panel, "MASTER", Vector3(-0.387, y + 0.03, 0.004))
+	var names := ["BCN", "LAND", "TAXI", "NAV", "STROBE", "AVIONICS"]
+	for k in names.size():
+		var x := -0.34 + k * 0.034
+		var base := _cyl(panel, 0.006, 0.006, Vector3(x, y, 0.004), METAL)
+		base.rotation_degrees.x = 90.0
+		var lever := _cyl(panel, 0.0025, 0.022, Vector3(x, y + 0.006, 0.014), METAL)
+		lever.rotation_degrees.x = 60.0  # flicked up: on
+		_label(panel, names[k], Vector3(x, y + 0.03, 0.004))
+
+
+## Throttle, mixture and carb heat knobs, and the flap lever.
+func _build_engine_controls(panel: Node3D) -> void:
+	var y := -0.19
+	_throttle_knob = Node3D.new()
+	_throttle_knob.position = Vector3(0.0, y, 0.0)
+	panel.add_child(_throttle_knob)
+	var shaft := _cyl(_throttle_knob, 0.004, 0.08, Vector3(0, 0, 0.04), METAL)
+	shaft.rotation_degrees.x = 90.0
+	var knob := _cyl(_throttle_knob, 0.017, 0.028, Vector3(0, 0, 0.08), DARK)
+	knob.rotation_degrees.x = 90.0
+	_label(panel, "THROTTLE", Vector3(0.0, y + 0.03, 0.004))
+	var mix := _cyl(panel, 0.012, 0.022, Vector3(0.06, y, 0.014), ACCENT_RED)
+	mix.rotation_degrees.x = 90.0
+	_label(panel, "MIXTURE", Vector3(0.06, y + 0.03, 0.004))
+	var carb := _cyl(panel, 0.011, 0.02, Vector3(-0.06, y, 0.014), METAL)
+	carb.rotation_degrees.x = 90.0
+	_label(panel, "CARB HEAT", Vector3(-0.06, y + 0.03, 0.004))
+
+	# Flap lever in its slot, with the knob shaped like a little flap.
+	_box(panel, Vector3(0.012, 0.09, 0.004), Vector3(0.15, -0.2, 0.003), DARK)
+	_flap_knob = Node3D.new()
+	_flap_knob.position = Vector3(0.15, -0.16, 0.0)
+	panel.add_child(_flap_knob)
+	_box(_flap_knob, Vector3(0.004, 0.004, 0.02), Vector3(0, 0, 0.01), METAL)
+	_box(_flap_knob, Vector3(0.03, 0.01, 0.016), Vector3(0, 0, 0.025), BODY)
+	_label(panel, "FLAPS", Vector3(0.15, -0.14, 0.004))
+
+
+## The wet compass, sitting on the glareshield.
+func _build_compass(panel: Node3D) -> void:
+	var c := Vector3(0.0, PANEL_TOP + 0.06, 0.045)
+	_box(panel, Vector3(0.075, 0.055, 0.06), c, DARK)
+	_box(panel, Vector3(0.02, 0.03, 0.03), c - Vector3(0, 0.04, 0), DARK)
+	var vp := SubViewport.new()
+	vp.size = Vector2i(240, 100)
+	vp.disable_3d = true
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	var g: Control = preload("res://scripts/instruments.gd").new()
+	g.set("mode", "compass")
+	g.size = Vector2(vp.size)
+	if not Engine.is_editor_hint():
+		g.set("aircraft", get_parent())
+	vp.add_child(g)
+	add_child(vp)
+	_viewports.append(vp)
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.05, 0.0208)
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = vp.get_texture()
+	m.roughness = 0.2
+	quad.material = m
+	var qi := MeshInstance3D.new()
+	qi.mesh = quad
+	qi.position = c + Vector3(0, 0, 0.0305)
+	panel.add_child(qi)
+
+
+func _build_yokes() -> void:
+	# Pilot and co-pilot yokes: a shaft from the panel, a hub and two curved horns.
 	for x in [-0.25, 0.25]:
 		var yoke := Node3D.new()
-		yoke.position = Vector3(x, -0.08, -1.42)  # low enough not to hide the gauges
+		yoke.position = Vector3(x, -0.1, -1.42)  # low enough not to hide the gauges
 		yoke.set_meta("base_z", yoke.position.z)
 		add_child(yoke)
 		_streamlined(Vector3(0, 0, -0.26), Vector3.ZERO, 0.03, 0.03, METAL, yoke)
-		_box(yoke, Vector3(0.3, 0.035, 0.03), Vector3.ZERO, DARK)
-		for gx in [-0.15, 0.15]:
-			_box(yoke, Vector3(0.035, 0.13, 0.04), Vector3(gx, 0.05, 0), DARK)
+		_box(yoke, Vector3(0.08, 0.05, 0.035), Vector3.ZERO, DARK)                 # hub
+		_box(yoke, Vector3(0.05, 0.02, 0.004), Vector3(0, 0.005, 0.019), ACCENT)    # badge
+		for sgn in [-1.0, 1.0]:
+			var arm := _cyl(yoke, 0.013, 0.1, Vector3(sgn * 0.085, -0.008, 0), DARK)
+			arm.rotation_degrees.z = 90.0 + sgn * 12.0
+			var grip := MeshInstance3D.new()
+			var cap := CapsuleMesh.new()
+			cap.radius = 0.017
+			cap.height = 0.13
+			cap.material = _mats[DARK]
+			grip.mesh = cap
+			grip.position = Vector3(sgn * 0.14, 0.035, 0)
+			grip.rotation_degrees.z = -sgn * 10.0
+			yoke.add_child(grip)
+		# Push-to-talk button on the left horn.
+		_box(yoke, Vector3(0.01, 0.01, 0.01), Vector3(-0.135, 0.1, 0.012), ACCENT_RED)
 		_yokes.append(yoke)
+
+
+func _cyl(parent: Node3D, radius: float, height: float, pos: Vector3, mat: int) -> MeshInstance3D:
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = radius
+	mesh.bottom_radius = radius
+	mesh.height = height
+	mesh.radial_segments = 12
+	mesh.rings = 1
+	mesh.material = _mats[mat]
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.position = pos
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	return mi
+
+
+func _label(parent: Node3D, text: String, pos: Vector3) -> void:
+	var l := Label3D.new()
+	l.text = text
+	l.font_size = 32
+	l.pixel_size = 0.00022
+	l.outline_size = 0
+	l.modulate = Color(0.85, 0.85, 0.82)
+	l.shaded = true
+	l.position = pos
+	parent.add_child(l)
+
+
+## Called by the time-of-day switch: 0 = day, 1 = night. Dims the instrument lighting
+## to a comfortable level and turns on the cockpit flood light.
+func set_night(amount: float) -> void:
+	for m in _gauge_mats:
+		m.albedo_color = Color(0.85, 0.85, 0.85).lerp(Color(0.55, 0.52, 0.48), amount)
+	if _flood:
+		_flood.light_energy = 0.2 * amount
 
 
 func _box(parent: Node3D, size: Vector3, pos: Vector3, mat: int) -> void:

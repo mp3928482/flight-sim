@@ -2,8 +2,8 @@
 
 A small but real flight sim: a 6-DOF light aircraft (Cessna 172 class) with an engine and
 propeller model, wind and turbulence, raycast landing gear, streamed real-world terrain of the
-Swiss Alps with OpenStreetMap land cover, two airports, an autopilot, a moving map, chase and
-cockpit cameras, and a HUD.
+Swiss Alps with OpenStreetMap land cover, two lit airports, day/dusk/night, an autopilot, a
+moving map, a detailed working cockpit, a chase camera, and a HUD.
 
 ## Worlds
 
@@ -59,15 +59,40 @@ startup by `scripts/terrain.gd` + `shaders/terrain.gdshader`:
 - **Scenery:** about 30,000 conifers and broadleaf trees in forests (with some autumn colour),
   plus farmsteads and villages.
 - **Airfield:** runway 18/36 with numbers, edge lines, aiming points and tyre marks, a taxiway,
-  an apron, hangars, a clubhouse and a windsock. The approaches are kept clear of terrain.
+  an apron, hangars, a clubhouse, a windsock and runway lights. The approaches are kept clear
+  of terrain.
 
 The aircraft model is generated entirely in code (`scripts/airframe.gd`):
 - a lofted fuselage, NACA 2412 wings with taper and dihedral, and a swept fin
 - ailerons, elevator, rudder and flaps that move with your inputs
 - struts, faired gear with a steerable nosewheel, a twisted propeller with a blur disc
 - nav lights and a flashing beacon
-- a cockpit with a working six-pack (airspeed, attitude, altimeter, turn coordinator,
-  heading, vertical speed), a tachometer, and yokes that follow the stick
+- a cockpit with a full-width panel and glareshield, all working:
+  - six-pack: airspeed, attitude, altimeter, turn coordinator, heading, vertical speed
+  - tachometer, a clock, and engine gauges (fuel left/right, oil temperature and pressure, EGT,
+    suction)
+  - a radio stack: audio panel; GPS with destination, distance, bearing, ground speed, ETE and
+    MSA; COM/NAV; an autopilot head showing its mode, heading bug and altitude; and a mode C
+    transponder
+  - annunciator lights (AP, flaps, stall and others), flap position and trim indicators, and a
+    wet compass on the glareshield
+  - a throttle knob and flap lever that move with your inputs, switches, circuit breakers, yokes
+    that follow the stick, and cabin trim, armrests and air vents
+  - instrument lighting and a cabin flood light at dusk and night
+
+## Runway lights and time of day
+
+Every airfield has lights (`scripts/airfield.gd`, `shaders/runway_light.gdshader`):
+- white edge lights every 60 m and blue taxiway and apron edge lights
+- threshold and end bars: green from the approach, red from on the runway
+- a 4-light PAPI on the left at the touchdown zone: two white and two red on the 3° glide path,
+  more white if you're high and more red if you're low
+- 300 m of approach lights with a crossbar and sequenced flashers ("the rabbit") running in to
+  the threshold
+
+The lights stay visible as points from many kilometres away. They're dim in daylight; press L to
+switch between **Day**, **Dusk** and **Night**. That sets the sun, sky, haze, and the cockpit
+lighting.
 
 Run it with `godot --path .` (or open `project.godot` in the editor and press F5).
 On Hyprland the window tiles. Toggle floating if you want the 1600×900 window.
@@ -86,12 +111,14 @@ On Hyprland the window tiles. Toggle floating if you want the 1600×900 window.
 | Camera (chase/cockpit) | C | Y |
 | Reset on nearest runway / air start | R / T | Back / Start |
 | Cycle weather | V | Left stick click |
+| Day / dusk / night | L | — |
 | Stick feel: Gentle / Normal / Sharp | X | Right stick click |
 | Sound on / off | M | — |
 | Map | Tab | B |
 | Map zoom | Z or mouse wheel | Right stick up / down (map open) |
 | Pick destination | N (or , . with the map open) | D-pad ← → (map open) |
-| Autopilot on / off | P | X |
+| Autopilot on (hold heading and altitude) / off | P | X |
+| Autopilot: fly to destination / back to heading hold | H, or P with the map open | X (map open) |
 | Autopilot altitude ±100 ft | Page Up / Page Down | D-pad ↑ ↓ (autopilot on) |
 | Autopilot heading ±5° | , / . | D-pad ← → (autopilot on) |
 
@@ -128,18 +155,23 @@ lever, set `throttle_axis` on the Aircraft node to the lever's axis index.
 A basic two-axis autopilot like the ones in GPS-equipped light aircraft (`scripts/autopilot.gd`).
 It flies the elevator and ailerons, and centres the ball with a little rudder. **The throttle stays
 yours.**
-- **Engaging:** press P (or X) once you're above 100 ft. It holds your current altitude, rounded to
-  100 ft, and your current heading, or flies to the destination if you've picked one.
+- **Engaging:** press P (or X) once you're above 100 ft. It holds your current heading and your
+  current altitude, rounded to 100 ft, whether or not you've picked a destination.
+- **Flying to a destination:** pick one with N (or the map), then press H, or press P/X while the
+  map is open. Press H again to go back to holding the current heading. Picking a destination
+  doesn't change the mode, except that in NAV the autopilot turns towards the new one.
 - **HDG:** holds the heading bug, turning at up to 25° of bank. , and . (d-pad ← →) move the bug
   5° per press, or repeatedly while held.
-- **NAV:** flies straight to the destination airport, correcting for wind. N (or the d-pad with
-  the map open) cycles destinations, nearest first, skipping the airport you're already at.
+- **NAV:** flies straight to the destination airport, correcting for wind. Turning the heading
+  bug drops back to HDG. N (or the d-pad with the map open) cycles destinations, nearest first, skipping the airport you're already at.
   About 2.5 km out it switches to CIRCLE, a left-hand orbit 900 m around the field, until you take
   over to land.
 - **ALT:** Page Up/Down (d-pad ↑ ↓) changes the target altitude by 100 ft. It climbs or descends
   at up to 700 ft/min. In a climb it gives up climb rate to keep at least about 65 kt, so add
   power for a faster climb.
-- **Disconnecting:** press P again, push the stick past half travel, touch the ground, or reset.
+- **In the cockpit:** the autopilot head in the radio stack shows the mode, the heading bug or
+  destination, and the target altitude. The GPS above it shows where you're going.
+- **Disconnecting:** press P again (with the map closed), push the stick past half travel, touch the ground, or reset.
 - **Terrain:** NAV flies a straight line and doesn't steer around mountains. The HUD and map show
   the route's **MSA**: the highest ground on the line ahead plus 1,000 ft. For Interlaken to
   Meiringen that's 6,300 ft. A **TERRAIN · PULL UP** warning flashes when the path over the next 25 s
@@ -183,7 +215,8 @@ scenes/main_procedural.tscn  the same, with the procedural valley
 scenes/aircraft.tscn    RigidBody3D, collision boxes, cockpit camera marker
 scripts/aircraft.gd     flight model + landing gear  ← the interesting part
 scripts/airframe.gd     procedural 3D model, moving surfaces, cockpit (@tool: shows in editor)
-scripts/instruments.gd  six-pack gauges drawn in 2D, shown on the panel via a SubViewport
+scripts/instruments.gd  panel instruments (six-pack, engine, radios, GPS, autopilot) drawn in 2D,
+                        shown on the panel via SubViewports
 shaders/fuselage.gdshader  paint stripe + window cut-outs
 scripts/real_terrain.gd streamed real-world terrain: quadtree LOD, collision, scenery, roads,
                         airports, map rendering, floating origin
@@ -194,7 +227,9 @@ data/osm/               baked land cover (one byte per 6.6 m), roads and railway
 scripts/autopilot.gd    heading / navigation / altitude hold autopilot
 scripts/map.gd          pop-up moving map
 scripts/terrain.gd      procedural world: heightmap, collision, water, forests, farms, villages
-scripts/airfield.gd     runway, markings, taxiway, apron, hangars, windsock (shared by both worlds)
+scripts/airfield.gd     runway, markings, lights, taxiway, apron, hangars, windsock (both worlds)
+shaders/runway_light.gdshader  runway, PAPI, approach and taxiway lights as glowing points
+scripts/time_of_day.gd  day / dusk / night: sun, sky, haze and the lights
 scripts/scenery.gd      tree, house and noise-texture builders (shared)
 shaders/terrain.gdshader   procedural ground: grass, fields, towns, rivers, rock, glaciers, snow
 shaders/road.gdshader      roads and railways, with markings
@@ -254,7 +289,9 @@ about a second of opposite rudder and forward stick.
 4. **More airfields:** Bern-Belp, Saanen and Reichenbach are one line each in `airport_list`
    (widen the OSM bake area for the first two).
 5. **Cockpit look-around:** let the mouse or right stick (with a modifier) pan the cockpit camera.
-6. **Engine management:** mixture, carb heat, magnetos, fuel burn and weight and balance.
-7. **Your own aircraft model:** import a glTF in place of the `Airframe` node. Keep the
+6. **Engine management:** make the mixture, carb heat and magneto controls work, and let the
+   fuel gauges' burn affect weight and balance.
+7. **Night scenery:** lit windows in towns and street lights along roads.
+8. **Your own aircraft model:** import a glTF in place of the `Airframe` node. Keep the
    control-surface pivots, or call your own animation from `update_visuals()`.
-8. **Higher fidelity:** bind JSBSim through GDExtension and use Godot only for rendering and input.
+9. **Higher fidelity:** bind JSBSim through GDExtension and use Godot only for rendering and input.

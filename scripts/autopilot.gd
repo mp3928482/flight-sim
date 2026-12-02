@@ -4,6 +4,9 @@ extends Node
 ## a light aircraft. It flies the elevator, ailerons and a little rudder; the throttle
 ## stays yours, and it holds altitude by pitch, so watch the airspeed.
 ##
+## Turning it on (P) always holds the heading and altitude you have, whether or not
+## a destination is chosen. Navigating is a separate choice: H, or P while the map is open.
+##
 ## Lateral modes:
 ##   HDG  hold the heading bug (set to the current heading when you engage)
 ##   NAV  fly direct to the destination airport, then circle overhead (left-hand)
@@ -51,7 +54,13 @@ func _physics_process(delta: float) -> void:
 	if not _ac.player_controlled:
 		return
 	if Input.is_action_just_pressed("autopilot"):
-		toggle()
+		# With the map open the button means "fly there"; otherwise on/off.
+		if map_open and destination >= 0:
+			toggle_nav()
+		else:
+			toggle()
+	if Input.is_action_just_pressed("ap_nav"):
+		toggle_nav()
 	if Input.is_action_just_pressed("destination"):
 		next_destination(1)
 	if map_open:
@@ -81,19 +90,42 @@ func toggle() -> void:
 		engage()
 
 
-func engage() -> void:
+## Turns the autopilot on, holding the current heading and altitude.
+func engage() -> bool:
 	if _ac.on_ground or _ac.height_agl < 30.0:
 		_ac.notice.emit("Autopilot: climb above 100 ft first")
-		return
+		return false
 	engaged = true
-	heading_bug = roundf(_ac.heading_deg())
+	_hold_heading()
 	altitude_target = roundf(_ac.global_position.y * 3.28084 / 100.0) * 100.0 / 3.28084
-	lateral = "NAV" if destination >= 0 else "HDG"
-	orbiting = false
 	_pitch_int = _pitch()
 	_elev_int = _ac.elevator
 	_yaw_int = 0.0
-	_ac.notice.emit("Autopilot on: %s, %d ft" % [mode_text(), altitude_ft()])
+	_ac.notice.emit("Autopilot on: %s, ALT %d ft" % [mode_text(), altitude_ft()])
+	return true
+
+
+## Switches between flying to the destination (NAV) and holding the current heading,
+## turning the autopilot on first if needed.
+func toggle_nav() -> void:
+	if destination < 0:
+		_ac.notice.emit("Autopilot: choose a destination first (N or the map)")
+		return
+	if not engaged and not engage():
+		return
+	if lateral == "NAV":
+		_hold_heading()
+		_ac.notice.emit("Autopilot: %s" % mode_text())
+	else:
+		lateral = "NAV"
+		orbiting = false
+		_ac.notice.emit("Autopilot: %s, ALT %d ft" % [mode_text(), altitude_ft()])
+
+
+func _hold_heading() -> void:
+	lateral = "HDG"
+	orbiting = false
+	heading_bug = roundf(_ac.heading_deg())
 
 
 func disengage(reason: String) -> void:
@@ -121,14 +153,14 @@ func next_destination(step: int) -> void:
 	_update_msa()
 	if destination < 0:
 		if lateral == "NAV":
-			lateral = "HDG"
-			heading_bug = roundf(_ac.heading_deg())
+			_hold_heading()
 		_ac.notice.emit("Destination: none")
 		return
-	if engaged:
-		lateral = "NAV"
+	# Picking a destination doesn't change what the autopilot is doing, except that
+	# while it is navigating it heads for the new one.
 	var ap: Dictionary = list[destination]
-	_ac.notice.emit("Destination: %s (%s)" % [ap.name, ap.icao])
+	var hint := "" if (engaged and lateral == "NAV") else "  (H to fly there)"
+	_ac.notice.emit("Destination: %s (%s)%s" % [ap.name, ap.icao, hint])
 
 
 func airports() -> Array:

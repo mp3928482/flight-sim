@@ -34,14 +34,17 @@ func _ready() -> void:
 	_add("reset_runway", [_key(KEY_R), _btn(JOY_BUTTON_BACK)])
 	_add("reset_air", [_key(KEY_T), _btn(JOY_BUTTON_START)])
 	_add("weather", [_key(KEY_V), _btn(JOY_BUTTON_LEFT_STICK)])
+	_add("time_of_day", [_key(KEY_L)])
 	_add("stick_sensitivity", [_key(KEY_X), _btn(JOY_BUTTON_RIGHT_STICK)])
-	# Autopilot and navigation. While the autopilot is on, the d-pad sets its altitude
-	# (up/down) and heading (left/right); while the map is open, left/right pick a destination.
+	# Autopilot and navigation. P holds the current heading and altitude; H (or P while the
+	# map is open) flies to the destination. While the autopilot is on, the d-pad sets its
+	# altitude (up/down) and heading (left/right); while the map is open, left/right pick a destination.
 	_add("autopilot", [_key(KEY_P), _btn(JOY_BUTTON_X)])
 	_add("ap_alt_up", [_key(KEY_PAGEUP), _btn(JOY_BUTTON_DPAD_UP)])
 	_add("ap_alt_down", [_key(KEY_PAGEDOWN), _btn(JOY_BUTTON_DPAD_DOWN)])
 	_add("hdg_left", [_key(KEY_COMMA), _btn(JOY_BUTTON_DPAD_LEFT)])
 	_add("hdg_right", [_key(KEY_PERIOD), _btn(JOY_BUTTON_DPAD_RIGHT)])
+	_add("ap_nav", [_key(KEY_H)])
 	_add("destination", [_key(KEY_N)])
 	_add("map", [_key(KEY_TAB), _btn(JOY_BUTTON_B)])
 	# Map zoom: Z cycles, the mouse wheel and the right stick (up/down) zoom in and out.

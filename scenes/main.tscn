@@ -4,6 +4,7 @@
 [ext_resource type="PackedScene" path="res://scenes/aircraft.tscn" id="2_aircraft"]
 [ext_resource type="Script" path="res://scripts/camera_rig.gd" id="3_camera"]
 [ext_resource type="Script" path="res://scripts/hud.gd" id="4_hud"]
+[ext_resource type="Script" path="res://scripts/time_of_day.gd" id="5_tod"]
 
 [sub_resource type="ProceduralSkyMaterial" id="sky_mat"]
 sky_top_color = Color(0.22, 0.42, 0.78, 1)
@@ -51,3 +52,6 @@ target_path = NodePath("../Aircraft")
 [node name="HUD" type="CanvasLayer" parent="."]
 script = ExtResource("4_hud")
 aircraft_path = NodePath("../Aircraft")
+
+[node name="TimeOfDay" type="Node" parent="."]
+script = ExtResource("5_tod")

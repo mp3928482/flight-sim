@@ -1,6 +1,7 @@
 class_name Airfield
 extends Node3D
-## The home airfield: runway with markings, taxiway, apron, hangars, clubhouse, windsock.
+## The home airfield: runway with markings and lights, taxiway, apron, hangars, clubhouse,
+## windsock.
 ## Built in local space with the runway along Z, centred on the origin. Aircraft take off
 ## from the +Z end towards -Z. Rotate and place the node to put the field anywhere.
 
@@ -11,8 +12,16 @@ extends Node3D
 @export var noise_seed := 1337
 
 
+## Light kinds, as in shaders/runway_light.gdshader.
+enum { EDGE, TAXI, THRESHOLD, PAPI, APPROACH, FLASHER }
+
+var _light_mat: ShaderMaterial
+
+
 func _ready() -> void:
+	add_to_group("night_aware")
 	_build_airfield()
+	_build_lights()
 	var sock := Node3D.new()
 	sock.name = "Windsock"
 	sock.set_script(preload("res://scripts/windsock.gd"))
@@ -105,6 +114,95 @@ func _build_airfield() -> void:
 	pr.mesh = prism
 	pr.position = Vector3(-80, 4.3, 495)
 	add_child(pr)
+
+
+## Runway edge, threshold and end lights, a PAPI and approach lights with sequenced
+## flashers at both ends, and blue taxiway and apron edge lights.
+## See shaders/runway_light.gdshader for the light kinds.
+func _build_lights() -> void:
+	var lights := []  # [position, facing (+1 = +Z, -1 = -Z), kind, parameter]
+	var hl := runway_length * 0.5
+	var hw := runway_width * 0.5
+	# Edge lights every 60 m (or so), just off the runway edge.
+	var n := maxi(2, roundi(runway_length / 60.0))
+	for k in n + 1:
+		var z := -hl + runway_length * k / n
+		for sx in [-1.0, 1.0]:
+			lights.append([Vector3(sx * (hw + 1.5), 0.45, z), 1.0, EDGE, 0.0])
+	for end in [-1.0, 1.0]:
+		# Threshold / end bar: green towards the approach, red towards the runway.
+		var x := -hw
+		while x <= hw + 0.01:
+			lights.append([Vector3(x, 0.35, end * (hl + 0.6)), end, THRESHOLD, 0.0])
+			x += 3.0
+		# PAPI on the landing pilot's left, aimed at the touchdown zone. Landing towards
+		# -end, the pilot's left is -X for end = +1 and +X for end = -1.
+		var angles := [3.5, 3.17, 2.83, 2.5]  # inner unit to outer
+		for k in 4:
+			var p := Vector3(-end * (hw + 15.0 + k * 9.0), 0.9, end * (hl - 300.0))
+			lights.append([p, end, PAPI, angles[k]])
+			_box(Vector3(1.6, 0.8, 0.9), p - Vector3(0, 0.45, 0), _papi_mat())
+		# Approach lights out to 300 m, with a crossbar at 150 m and a "rabbit" running in.
+		for i in range(1, 11):
+			var z: float = end * (hl + i * 30.0)
+			for k in 5:
+				lights.append([Vector3(-3.0 + k * 1.5, 0.6, z), end, APPROACH, 0.0])
+			lights.append([Vector3(0, 1.2, z), end, FLASHER, (10 - i) * 0.025])
+		for k in range(-10, 11):
+			if absi(k) > 2:
+				lights.append([Vector3(k * 1.5, 0.6, end * (hl + 150.0)), end, APPROACH, 0.0])
+	# Blue edge lights along the taxiway and round the apron.
+	var x0 := -hw - 6.0
+	while x0 > -60.0:
+		for z in [413.5, 426.5]:
+			lights.append([Vector3(x0, 0.35, z), 1.0, TAXI, 0.0])
+		x0 -= 15.0
+	for k in 12:
+		var z := 365.0 + k * 10.0
+		lights.append([Vector3(-141.0, 0.35, z), 1.0, TAXI, 0.0])
+		if absf(z - 420.0) > 10.0:
+			lights.append([Vector3(-59.0, 0.35, z), 1.0, TAXI, 0.0])
+	for k in 9:
+		for z in [364.0, 476.0]:
+			lights.append([Vector3(-140.0 + k * 10.0, 0.35, z), 1.0, TAXI, 0.0])
+
+	var quad := QuadMesh.new()
+	quad.size = Vector2.ONE
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = quad
+	mm.instance_count = lights.size()
+	for k in lights.size():
+		var l: Array = lights[k]
+		var basis := Basis.IDENTITY if l[1] > 0.0 else Basis(Vector3.UP, PI)
+		mm.set_instance_transform(k, Transform3D(basis, l[0]))
+		mm.set_instance_custom_data(k, Color(l[2], l[3], 0, 0))
+	_light_mat = ShaderMaterial.new()
+	_light_mat.shader = preload("res://shaders/runway_light.gdshader")
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "Lights"
+	mmi.multimesh = mm
+	mmi.material_override = _light_mat
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.custom_aabb = AABB(Vector3(-250, -50, -hl - 400), Vector3(500, 100, runway_length + 800))
+	add_child(mmi)
+
+
+## Called by the time-of-day switch: 0 = day, 1 = night.
+func set_night(amount: float) -> void:
+	if _light_mat:
+		_light_mat.set_shader_parameter("night", amount)
+
+
+var _papi_material: StandardMaterial3D
+
+func _papi_mat() -> StandardMaterial3D:
+	if _papi_material == null:
+		_papi_material = StandardMaterial3D.new()
+		_papi_material.albedo_color = Color(0.85, 0.6, 0.1)
+		_papi_material.roughness = 0.6
+	return _papi_material
 
 
 func _hangar(pos: Vector3, metal: Material, door: Material) -> void:

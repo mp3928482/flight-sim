@@ -143,7 +143,7 @@ func _draw() -> void:
 	title += "    AP " + ("%s  %d ft" % [ap.mode_text(), ap.altitude_ft()] if ap.engaged else "off")
 	draw_string(_font, r.position + Vector2(12, 26), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1, 1, 1))
 	draw_string(_font, r.position + Vector2(12, r.size.y - 14),
-		"Tab close · Z / wheel zoom · N or d-pad ← → destination · P autopilot", HORIZONTAL_ALIGNMENT_LEFT, -1, 14,
+		"Tab close · Z / wheel zoom · N or d-pad ← → destination · P (gamepad X) fly there on autopilot", HORIZONTAL_ALIGNMENT_LEFT, -1, 14,
 		Color(1, 1, 1, 0.7))
 	var world := _world()
 	var lc: LandCover = world.land_cover if world and "land_cover" in world else null
