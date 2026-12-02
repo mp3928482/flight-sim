@@ -1,9 +1,41 @@
 # Flight Sim Starter (Godot 4.7)
 
-A small but real flight sim: a 6-DOF light aircraft (Cessna 172 class) with an engine and
-propeller model, wind and turbulence, raycast landing gear, streamed real-world terrain with
+A small but real flight sim: two 6-DOF light aircraft (a Cessna 172-class trainer and a
+Bonanza-class fast single) with engine and propeller models, wind and turbulence, raycast landing gear, streamed real-world terrain with
 OpenStreetMap land cover in two locations (the Swiss Alps and the Virgin Islands), lit airports,
 day/dusk/night, an autopilot, a moving map, a detailed working cockpit, a chase camera, and a HUD.
+
+## Start menu
+
+The game opens on a start menu: pick the **aircraft**, the **location**, the **airport**
+there (with its runway, length and elevation), and whether to start **on the runway** or
+**in the air** 600 m up, then **Fly**. It works with the mouse, the keyboard (arrow keys,
+Enter) or a gamepad (d-pad, A), and remembers your last choice. In flight, **Esc** comes
+back to the menu; Esc on the menu quits. (O and Y still switch location or aircraft
+straight from the cockpit.)
+
+## Aircraft
+
+Press **Y** to switch aircraft (the flight restarts; your choice is remembered, and
+`godot --path . -- --aircraft=fast` picks one for a single run). Both are defined in
+`scripts/fleet.gd` as overrides of the flight model and the 3D model.
+
+| | Trainer | Fast single |
+|---|---|---|
+| Layout | high wing with struts, fixed gear in fairings | low wing with dihedral, retractable gear, long nose |
+| Engine | 160 hp, fixed-pitch 2-blade prop | 300 hp, constant-speed 3-blade prop (2,700 rpm takeoff, 2,500 cruise) |
+| Weight | 1,000 kg | 1,550 kg |
+| Cruise (75% power, low level) | about 110 kt | about 160 kt, 180 kt flat out |
+| Climb | about 700 fpm at 75 kt | about 1,200 fpm at 120 kt |
+| Stall (clean / full flap) | 44 / 33 kt | 62 / 52 kt |
+
+**Flying the fast single:** rotate at about 70 kt and raise the gear (**I**, or the left stick
+click) once you're climbing away. It takes 6 seconds to come up and adds a lot of drag while
+it's down. Bring it down again before landing: pull the power back low down, or put the flaps
+past 10°, with the gear still up and the horn sounds and "GEAR UP" flashes. The gear won't
+retract on the ground. Land with it up and you'll slide in on your belly. The HUD shows GEAR
+UP / moving / DOWN, the annunciator panel shows a green GEAR DN light, and the gear handle on
+the panel (left of the throttle) moves with it. The airspeed dial is marked for each aircraft.
 
 ## Worlds
 
@@ -148,12 +180,15 @@ On Hyprland the window tiles. Toggle floating if you want the 1600×900 window.
 | Camera (chase/cockpit) | C | Y (tap) |
 | Look left / right | J / K, or drag with the right mouse button | Hold Y + right stick |
 | Reset on nearest runway / air start | R / T | Back / Start |
-| Cycle weather | V | Left stick click |
+| Cycle weather | V | — |
+| Landing gear up / down (fast single) | I | Left stick click |
+| Next aircraft (trainer ↔ fast single) | Y | — |
 | Day / dusk / night | L | — |
 | Next location (Alps ↔ Virgin Islands) | O | — |
 | Stick feel: Gentle / Normal / Sharp | X | Right stick click |
 | Auto-rudder on / off (on at start) | U | — |
 | Sound on / off | M | — |
+| Back to the start menu (Esc there quits) | Esc | — |
 | Map | Tab | B |
 | Map zoom | Z steps out (then back to closest), mouse wheel in / out | Right stick pushed straight up / down, one step per push (map open) |
 | Pick destination | N (or , . with the map open) | D-pad ← → (map open) |
@@ -254,10 +289,12 @@ on the "Aircraft" audio bus stops loud moments from clipping. Change `master_vol
 ## Layout
 
 ```
+scenes/menu.tscn        start menu (scripts/menu.gd): aircraft, location, airport, start
 scenes/main.tscn        real-world locations: sky/fog, sun, streamed terrain, aircraft, camera, HUD
 scenes/main_procedural.tscn  the same, with the procedural valley
 scenes/aircraft.tscn    RigidBody3D, collision boxes, cockpit camera marker
 scripts/aircraft.gd     flight model + landing gear  ← the interesting part
+scripts/fleet.gd        autoload: the aircraft types (trainer, fast single), Y to switch
 scripts/airframe.gd     procedural 3D model, moving surfaces, cockpit (@tool: shows in editor)
 scripts/instruments.gd  panel instruments (six-pack, engine, radios, GPS, autopilot) drawn in 2D,
                         shown on the panel via SubViewports

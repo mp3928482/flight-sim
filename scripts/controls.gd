@@ -42,7 +42,9 @@ func _ready() -> void:
 	_add("look_pad_down", [_axis(JOY_AXIS_RIGHT_Y, 1.0)], 0.15)
 	_add("reset_runway", [_key(KEY_R), _btn(JOY_BUTTON_BACK)])
 	_add("reset_air", [_key(KEY_T), _btn(JOY_BUTTON_START)])
-	_add("weather", [_key(KEY_V), _btn(JOY_BUTTON_LEFT_STICK)])
+	_add("weather", [_key(KEY_V)])
+	_add("gear", [_key(KEY_I), _btn(JOY_BUTTON_LEFT_STICK)])
+	_add("aircraft", [_key(KEY_Y)])
 	_add("time_of_day", [_key(KEY_L)])
 	_add("location", [_key(KEY_O)])
 	_add("auto_rudder", [_key(KEY_U)])
@@ -65,9 +67,19 @@ func _ready() -> void:
 	_add("quit", [_key(KEY_ESCAPE)])
 
 
+const MENU_SCENE := "res://scenes/menu.tscn"
+
+
+## Esc: from a flight, back to the start menu; from the menu, quit.
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("quit"):
-		quit_game()
+		var scene := get_tree().current_scene
+		if scene and scene.scene_file_path != MENU_SCENE and ResourceLoader.exists(MENU_SCENE):
+			get_tree().call_group("sound", "queue_free")
+			await get_tree().process_frame
+			get_tree().change_scene_to_file(MENU_SCENE)
+		else:
+			quit_game()
 
 
 func _notification(what: int) -> void:

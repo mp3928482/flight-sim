@@ -325,6 +325,15 @@ func _apply_location() -> void:
 	prevailing_wind = float(locs.get_value("wind_from", prevailing_wind))
 	dryness = locs.get_value("dryness", dryness)
 	location_name = locs.display_name()
+	# Start at the chosen airport: it becomes home (first in the list, and the origin).
+	var idx: int = clampi(locs.start_airport, 0, airport_list.size() - 1)
+	if idx > 0:
+		var chosen: Array = airport_list[idx]
+		var rest := airport_list.duplicate()
+		rest.remove_at(idx)
+		airport_list = [chosen] + rest
+		origin_lat = chosen[2]
+		origin_lon = chosen[3]
 
 
 func _build_collision_body() -> void:

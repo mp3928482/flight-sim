@@ -249,8 +249,11 @@ func fly(delta: float) -> void:
 	var vs := a.linear_velocity.y
 	var kt := a.ias * 1.94384
 	var vs_cmd := clampf((altitude_target - a.global_position.y) * 0.1, -MAX_VS, MAX_VS)
-	vs_cmd = minf(vs_cmd, (kt - 62.0) * 0.4)   # don't climb into a stall
-	vs_cmd = maxf(vs_cmd, (kt - 135.0) * 0.4)  # or dive into an overspeed
+	# Don't climb into a stall, or dive into an overspeed (limits from the aircraft's
+	# airspeed dial: a margin over the clean stall, and just past the top of the green).
+	var v: Array = a.v_speeds
+	vs_cmd = minf(vs_cmd, (kt - (float(v[2]) + 18.0)) * 0.4)
+	vs_cmd = maxf(vs_cmd, (kt - (float(v[3]) + 6.0)) * 0.4)
 	_pitch_int = clampf(_pitch_int + (vs_cmd - vs) * 0.012 * delta, deg_to_rad(-8.0), deg_to_rad(12.0))
 	var pitch_cmd := clampf(_pitch_int + (vs_cmd - vs) * 0.02, deg_to_rad(-10.0), deg_to_rad(15.0))
 	var e := pitch_cmd - pitch

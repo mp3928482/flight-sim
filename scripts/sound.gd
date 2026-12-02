@@ -113,6 +113,8 @@ func _process(delta: float) -> void:
 	# Stall horn: from about 5° before the stall, in the air only.
 	var warn := a.airspeed > 12.0 and not a.on_ground \
 		and absf(a.alpha) > deg_to_rad(a.stall_alpha_deg - 5.0)
+	# The same horn sounds for the gear: low and slow with it still up.
+	warn = warn or (a.gear_warning and int(Time.get_ticks_msec() / 400) % 2 == 0)
 	_mix(_horn, 0.35 if warn else 0.0, 1.0, 1.0 - exp(-25.0 * delta))
 
 	# Tyres rolling, and the airframe rumbling in the buffet.

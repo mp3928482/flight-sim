@@ -47,6 +47,10 @@ var weather_name := "Light breeze"
 @export var idle_rpm := 650.0
 @export var static_rpm := 2300.0       # full throttle, standing still
 @export var redline_rpm := 2700.0
+## Constant-speed prop: a governor holds governor_rpm (redline at full throttle) by
+## changing blade pitch, instead of the rpm following throttle and airspeed.
+@export var constant_speed := false
+@export var governor_rpm := 2500.0
 ## Scales the left-turning tendencies: engine torque, P-factor and slipstream swirl.
 @export var left_turning := 1.0
 @export var p_factor_arm := 0.12       # m of thrust offset at zero AoA (swirl over the fin)
@@ -124,6 +128,15 @@ signal notice(text: String)
 @export_range(0.0, 2.0) var wing_drop := 1.0
 
 @export_group("Landing gear")
+## [attach point, steers, brakes, kind] for the nose wheel and the two mains.
+@export var gear_points: Array = [
+	[Vector3(0, -0.55, -2.2), true, false, "nose"],
+	[Vector3(-1.3, -0.5, 0.4), false, true, "left"],
+	[Vector3(1.3, -0.5, 0.4), false, true, "right"],
+]
+@export var retractable := false
+@export var gear_drag := 0.0       # added to cd_0 with the gear down
+@export var gear_time := 6.0       # seconds to go up or down
 @export var suspension_length := 0.6
 @export var wheel_radius := 0.3
 @export var spring_k := 35000.0
@@ -132,6 +145,10 @@ signal notice(text: String)
 @export var brake_mu := 0.7
 @export var side_mu := 0.8
 @export var max_steer_deg := 25.0
+
+## Airspeed dial arcs (kt): white bottom (Vso), white top (Vfe), green bottom (Vs1),
+## green top (Vno) and the red line (Vne).
+@export var v_speeds: Array = [33.0, 85.0, 44.0, 129.0, 163.0]
 
 @export_group("Spawn")
 @export var runway_spawn := Transform3D(Basis.IDENTITY, Vector3(0, 1.2, 560))
@@ -163,6 +180,10 @@ var g_load := 1.0
 var lateral_g := 0.0  # sideways load; 0 when the turn is coordinated
 var stalled := false
 var on_ground := false
+var gear_down := true        # where the handle is
+var gear_position := 1.0     # 1 = down and locked, 0 = up
+var gear_warning := false    # low, slow and power back with the gear up
+var type_name := "Trainer"
 
 var _wheels: Array[Wheel] = []
 var _pending_reset := -1  # -1 none, 0 runway, 1 air
@@ -184,6 +205,7 @@ class Wheel:
 	var attach: Vector3  # local position of strut top
 	var steers := false
 	var brakes := false
+	var kind := ""
 	var compression := 0.0
 	var in_contact := false
 	var node: Node3D
@@ -191,6 +213,7 @@ class Wheel:
 
 func _ready() -> void:
 	add_to_group("aircraft")
+	_apply_type()
 	# Engine-level damping would act as a huge extra drag force, so replace it.
 	linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
 	linear_damp = 0.0
@@ -218,16 +241,33 @@ func _ready() -> void:
 	_pending_reset = 1 if start_in_air else 0
 
 
+## Takes this aircraft type's settings from Fleet (flight model, engine, gear), and
+## moves the wing's collision box down for a low wing.
+func _apply_type() -> void:
+	var fleet := get_node_or_null(^"/root/Fleet")
+	if fleet == null:
+		return
+	type_name = fleet.display_name()
+	if fleet.start_in_air and player_controlled:
+		start_in_air = true
+	var cfg: Dictionary = fleet.aircraft_settings()
+	for k in cfg:
+		set(k, cfg[k])
+	if fleet.airframe_settings().get("low_wing", false):
+		var ws := get_node_or_null(^"WingShape") as Node3D
+		if ws:
+			ws.position.y = -0.42
+
+
 func _build_gear() -> void:
 	# Nose gear, then the two mains. The mains sit just behind the CG, as on a tricycle-gear plane.
-	for spec in [[Vector3(0, -0.55, -2.2), true, false, "nose"],
-			[Vector3(-1.3, -0.5, 0.4), false, true, "left"],
-			[Vector3(1.3, -0.5, 0.4), false, true, "right"]]:
+	for spec in gear_points:
 		var w := Wheel.new()
 		w.attach = spec[0]
 		w.steers = spec[1]
 		w.brakes = spec[2]
-		w.node = _airframe.make_wheel(spec[3], wheel_radius)
+		w.kind = spec[3]
+		w.node = _airframe.make_wheel(spec[3], wheel_radius, retractable)
 		w.node.position = w.attach - Vector3(0, suspension_length, 0)
 		add_child(w.node)
 		_wheels.append(w)
@@ -252,9 +292,16 @@ func _physics_process(delta: float) -> void:
 	if Input.is_action_just_pressed("stick_sensitivity"):
 		cycle_stick()
 		notice.emit("Stick: %s" % stick_preset)
+	if Input.is_action_just_pressed("gear") and player_controlled:
+		toggle_gear()
 
 	_time += delta
 	flap_position = move_toward(flap_position, flaps, flap_rate * delta)
+	if retractable:
+		gear_position = move_toward(gear_position, 1.0 if gear_down else 0.0, delta / gear_time)
+		# Like the real horn: power pulled back (or landing flap) with the gear not down.
+		gear_warning = gear_position < 1.0 and not on_ground and height_agl < 300.0 \
+			and (throttle < 0.25 or flaps >= 2)
 	_update_atmosphere()
 	_update_engine(delta)
 	_apply_aerodynamics()
@@ -282,6 +329,9 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		throttle = 0.75
 	else:
 		throttle = 0.0
+	# On the runway the gear is down; an air start begins cleaned up.
+	gear_down = not (retractable and _pending_reset == 1)
+	gear_position = 1.0 if gear_down else 0.0
 	trim = 0.0
 	engine_rpm = lerpf(idle_rpm, static_rpm, sqrt(throttle))
 	for w in _wheels:
@@ -318,6 +368,17 @@ func _read_input(delta: float) -> void:
 		flaps = mini(flaps + 1, flap_cl.size() - 1)
 	if Input.is_action_just_pressed("flaps_up"):
 		flaps = maxi(flaps - 1, 0)
+
+
+func toggle_gear() -> void:
+	if not retractable:
+		notice.emit("This aircraft's gear is fixed")
+		return
+	if gear_down and on_ground:
+		notice.emit("Gear stays down on the ground (squat switch)")
+		return
+	gear_down = not gear_down
+	notice.emit("Gear %s" % ("down" if gear_down else "up"))
 
 
 func cycle_weather() -> void:
@@ -439,6 +500,11 @@ func _update_engine(delta: float) -> void:
 	# Fixed-pitch prop: rpm rises with power and with airspeed (the prop "unloads").
 	var target_rpm := lerpf(idle_rpm, static_rpm, sqrt(throttle)) + maxf(forward_speed, 0.0) * 6.0
 	target_rpm = minf(target_rpm, redline_rpm + 300.0)
+	if constant_speed:
+		# The governor holds its rpm, except at low power and low speed where the blades
+		# are already at fine pitch and can't take any less bite.
+		var gov := redline_rpm if throttle > 0.9 else governor_rpm
+		target_rpm = lerpf(idle_rpm, gov, clampf(throttle * 2.5 + maxf(forward_speed, 0.0) / 60.0, 0.0, 1.0))
 	engine_rpm = lerpf(engine_rpm, target_rpm, 1.0 - exp(-1.5 * delta))
 
 	# Static thrust at low speed, power-limited thrust (η·P/V) at high speed,
@@ -454,6 +520,8 @@ func _update_engine(delta: float) -> void:
 func _compute_rigging() -> void:
 	var power := max_power_kw * 1000.0 * (0.05 + 0.95 * rigged_throttle)
 	var rpm := lerpf(idle_rpm, static_rpm, sqrt(rigged_throttle)) + rigged_speed * 6.0
+	if constant_speed:
+		rpm = governor_rpm
 	var t_static := static_thrust * (0.05 + 0.95 * rigged_throttle)
 	var t_power := prop_efficiency * power / rigged_speed
 	var t := pow(pow(t_static, -3.0) + pow(t_power, -3.0), -1.0 / 3.0)
@@ -533,7 +601,8 @@ func _apply_aerodynamics() -> void:
 	var cl := (_lift_coefficient(alpha, stall) + _flap_value(flap_cl)) * (1.0 + 0.08 * (1.0 - ge))
 	# Extra flat-plate drag once the wing is stalled.
 	var stall_drag := 1.2 * maxf(0.0, pow(sin(alpha), 2) - pow(sin(stall), 2))
-	var cd := cd_0 + induced_k * ge * cl * cl + _flap_value(flap_cd) + stall_drag + 0.3 * beta * beta
+	var cd := cd_0 + induced_k * ge * cl * cl + _flap_value(flap_cd) + stall_drag + 0.3 * beta * beta \
+		+ gear_drag * gear_position
 	var cy := cy_beta * beta
 
 	var force := lift_dir * cl * qS - vel_dir * cd * qS + right * cy * qS
@@ -576,6 +645,19 @@ func _apply_gear(delta: float) -> void:
 	var reach := suspension_length + wheel_radius
 	on_ground = false
 	for w in _wheels:
+		if gear_position < 1.0:
+			# Retracting or extending: the leg swings about its attach point (mains fold
+			# inwards into the wing, the nose wheel back into the nose) and carries no load.
+			w.in_contact = false
+			w.compression = 0.0
+			var fold := (1.0 - gear_position) * PI * 0.5
+			var b := Basis(Vector3.RIGHT, -fold) if w.kind == "nose" \
+				else Basis(Vector3.BACK, fold if w.attach.x < 0.0 else -fold)
+			w.node.transform = Transform3D(b, w.attach + b * Vector3(0, -suspension_length, 0))
+			w.node.visible = gear_position > 0.02
+			continue
+		w.node.visible = true
+		w.node.basis = Basis.IDENTITY
 		var origin := global_transform * w.attach
 		var query := PhysicsRayQueryParameters3D.create(origin, origin - up * reach, collision_mask, [get_rid()])
 		var hit := space.intersect_ray(query)
@@ -626,7 +708,7 @@ func _process(delta: float) -> void:
 		deg_to_rad(_flap_value(flap_deg)),
 		elevator, aileron, throttle, delta)
 	for w in _wheels:
-		if w.steers:
+		if w.steers and gear_position >= 1.0:
 			w.node.rotation.y = -rudder * deg_to_rad(max_steer_deg)
 
 

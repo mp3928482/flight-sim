@@ -1,10 +1,11 @@
 @tool
 class_name Airframe
 extends Node3D
-## Builds a generic four-seat high-wing airframe (Cessna 172 class) entirely in
-## code. It includes a lofted fuselage, NACA-airfoil wings and tail, hinged control
-## surfaces, struts, faired landing gear, a twisted propeller, nav lights and a
-## cockpit with working instruments.
+## Builds a generic four-seat airframe entirely in code: by default a high-wing trainer
+## (Cessna 172 class) with struts and faired fixed gear; with the "fast" type from Fleet,
+## a low-wing retractable (Bonanza class) with a longer nose and a three-blade prop.
+## It includes a lofted fuselage, NACA-airfoil wings and tail, hinged control surfaces,
+## landing gear, a twisted propeller, nav lights and a cockpit with working instruments.
 ##
 ## It is a @tool script, so the model also shows in the editor. Change the numbers
 ## here and reopen the scene to see the result.
@@ -30,9 +31,28 @@ const FUSELAGE := [
 	[4.20, 0.52, 0.24, 0.12],
 	[4.72, 0.50, 0.32, 0.04],
 ]
-const WING_Y := 0.88
-const WING_TE_Z := 1.18
+## The fast type's nose: a longer, slimmer cowling ahead of the same cabin.
+const FUSELAGE_LONG_NOSE := [
+	[-3.40, 0.06, -0.30, 0.25],
+	[-3.10, 0.18, -0.45, 0.42],
+	[-2.65, 0.26, -0.55, 0.52],
+	[-2.15, 0.31, -0.60, 0.56],
+	[-1.80, 0.34, -0.61, 0.57],
+]
 const HINGE := 0.76   # hinge line of flaps and ailerons, as a fraction of chord
+
+# Type settings (see Fleet). Defaults are the trainer.
+var low_wing := false
+var prop_blades := 2
+var long_nose := false
+var paint := Color(0.94, 0.94, 0.92)
+var accent := Color(0.1, 0.2, 0.45)
+var _stations: Array = FUSELAGE
+var _wing_y := 0.88
+var _wing_te_z := 1.18
+var _half_span := 5.45
+var _gear_handle: Node3D
+var _retractable := false
 
 var propeller: Node3D
 
@@ -53,11 +73,24 @@ var _cockpit_on := true
 
 func _ready() -> void:
 	add_to_group("night_aware")
+	var fleet := get_node_or_null(^"/root/Fleet") if not Engine.is_editor_hint() else null
+	if fleet:
+		var cfg: Dictionary = fleet.airframe_settings()
+		for k in cfg:
+			set(k, cfg[k])
+		_retractable = fleet.aircraft_settings().get("retractable", false)
+	if long_nose:
+		_stations = FUSELAGE_LONG_NOSE + FUSELAGE.slice(4)
+	if low_wing:
+		_wing_y = -0.42
+		_wing_te_z = 1.3
+		_half_span = 5.1
 	_make_materials()
 	_build_fuselage()
 	_build_wing()
 	_build_tail()
-	_build_struts()
+	if not low_wing:
+		_build_struts()
 	_build_propeller()
 	_build_lights()
 	_build_cockpit()
@@ -81,6 +114,9 @@ func update_visuals(elevator: float, aileron: float, rudder: float, flap: float,
 		_throttle_knob.position.z = (1.0 - throttle) * 0.05  # pulled out = idle
 	if _flap_knob:
 		_flap_knob.position.y = -0.16 - clampf(flap / deg_to_rad(30.0), 0.0, 1.0) * 0.08
+	if _gear_handle:
+		var down: Variant = get_parent().get("gear_down")
+		_gear_handle.position.y = -0.245 if down != false else -0.17
 	# The panel textures only need redrawing while you are in the cockpit.
 	var cam := get_viewport().get_camera_3d()
 	var inside: bool = Engine.is_editor_hint() or (cam != null and cam.get("cockpit_view") == true)
@@ -99,7 +135,10 @@ func update_visuals(elevator: float, aileron: float, rudder: float, flap: float,
 
 
 ## Builds one landing-gear unit (tire, fairing, leg). Aircraft moves it with the suspension.
-func make_wheel(kind: String, radius: float) -> Node3D:
+## Retractable gear has no fairings: a bare tyre on a leg that folds up into the airframe.
+func make_wheel(kind: String, radius: float, retractable := false) -> Node3D:
+	if retractable:
+		return _retractable_wheel(kind, radius)
 	var root := Node3D.new()
 	root.name = "Wheel_" + kind
 	var tire_mesh := CylinderMesh.new()
@@ -133,12 +172,42 @@ func make_wheel(kind: String, radius: float) -> Node3D:
 	return root
 
 
+func _retractable_wheel(kind: String, radius: float) -> Node3D:
+	var root := Node3D.new()
+	root.name = "Wheel_" + kind
+	var tire_mesh := CylinderMesh.new()
+	tire_mesh.top_radius = radius
+	tire_mesh.bottom_radius = radius
+	tire_mesh.height = 0.14 if kind == "nose" else 0.16
+	tire_mesh.radial_segments = 20
+	tire_mesh.material = _mats[DARK]
+	var tire := MeshInstance3D.new()
+	tire.mesh = tire_mesh
+	tire.rotation_degrees.z = 90.0
+	root.add_child(tire)
+	var hub := _cyl(root, radius * 0.45, 0.17, Vector3.ZERO, METAL)
+	hub.rotation_degrees.z = 90.0
+	# Oleo leg up to the attach point, with a torque link and the gear door on the mains.
+	var side := 0.0 if kind == "nose" else (0.1 if kind == "left" else -0.1)
+	_streamlined(Vector3(side, 0.0, 0.0), Vector3(side, 0.62, 0.0), 0.06, 0.06, METAL, root)
+	_streamlined(Vector3(side, 0.15, 0.05), Vector3(side, 0.4, 0.09), 0.02, 0.05, DARK, root)
+	if kind != "nose":
+		var door := MeshInstance3D.new()
+		var b := BoxMesh.new()
+		b.size = Vector3(0.02, 0.5, 0.42)
+		b.material = _mats[BODY]
+		door.mesh = b
+		door.position = Vector3(side * 2.2, 0.38, 0.0)
+		root.add_child(door)
+	return root
+
+
 # ---------------------------------------------------------------- materials
 
 func _make_materials() -> void:
-	_mats[BODY] = _mat(Color(0.94, 0.94, 0.92), 0.3)
+	_mats[BODY] = _mat(paint, 0.3)
 	_mats[BODY].clearcoat_enabled = true
-	_mats[ACCENT] = _mat(Color(0.1, 0.2, 0.45), 0.35)
+	_mats[ACCENT] = _mat(accent, 0.35)
 	_mats[DARK] = _mat(Color(0.05, 0.05, 0.05), 0.85)
 	_mats[METAL] = _mat(Color(0.72, 0.72, 0.74), 0.3)
 	_mats[METAL].metallic = 0.8
@@ -150,6 +219,8 @@ func _make_materials() -> void:
 	var skin_shader: Shader = preload("res://shaders/fuselage.gdshader")
 	var skin := ShaderMaterial.new()
 	skin.shader = skin_shader
+	skin.set_shader_parameter("paint", paint)
+	skin.set_shader_parameter("accent", accent)
 	_mats[SKIN] = skin
 	var lining := ShaderMaterial.new()
 	lining.shader = skin_shader
@@ -181,11 +252,12 @@ func _mat(c: Color, rough: float) -> StandardMaterial3D:
 
 func _build_fuselage() -> void:
 	var rings := []
-	var z := -3.0
-	while z < 4.72:
+	var z: float = _stations[0][0]
+	var z_end: float = _stations[-1][0]
+	while z < z_end:
 		rings.append(_fus_ring(z))
 		z += 0.035
-	rings.append(_fus_ring(4.72))
+	rings.append(_fus_ring(z_end))
 	var tools := {}
 	_loft(tools, rings, DARK, BODY, Vector3.ZERO, Callable(), SKIN, _in_cabin, _window_near)
 	# Firewall: closes off the engine bay behind the instrument panel.
@@ -198,17 +270,18 @@ func _build_fuselage() -> void:
 
 
 func _fus_at(z: float) -> Vector3:  # returns (top, bottom, half_width)
-	var n := FUSELAGE.size()
+	var st := _stations
+	var n := st.size()
 	var i := 0
-	while i < n - 2 and z > FUSELAGE[i + 1][0]:
+	while i < n - 2 and z > st[i + 1][0]:
 		i += 1
-	var z0: float = FUSELAGE[i][0]
-	var z1: float = FUSELAGE[i + 1][0]
+	var z0: float = st[i][0]
+	var z1: float = st[i + 1][0]
 	var u := clampf((z - z0) / (z1 - z0), 0.0, 1.0)
 	var out := Vector3()
 	for k in 3:
-		out[k] = _catmull(FUSELAGE[maxi(i - 1, 0)][k + 1], FUSELAGE[i][k + 1],
-			FUSELAGE[i + 1][k + 1], FUSELAGE[mini(i + 2, n - 1)][k + 1], u)
+		out[k] = _catmull(st[maxi(i - 1, 0)][k + 1], st[i][k + 1],
+			st[i + 1][k + 1], st[mini(i + 2, n - 1)][k + 1], u)
 	return out
 
 
@@ -258,11 +331,15 @@ func _in_cabin(p: Vector3) -> bool:
 func _wing_frame(x: float) -> Dictionary:
 	var ax := absf(x)
 	var chord := 1.63 if ax <= 2.6 else lerpf(1.63, 1.13, (ax - 2.6) / 2.9)
+	var dihedral := 1.7
+	if low_wing:
+		chord = lerpf(1.8, 1.05, clampf((ax - 0.6) / 4.5, 0.0, 1.0))  # tapered from the root
+		dihedral = 6.0
 	var inc := deg_to_rad(1.5)  # wing incidence
 	var cdir := Vector3(0, -sin(inc), cos(inc))
 	var tdir := Vector3(0, cos(inc), sin(inc))
-	var y := WING_Y + maxf(ax - 0.57, 0.0) * tan(deg_to_rad(1.7))  # dihedral
-	var le := Vector3(x, y + 0.5 * chord * sin(inc), WING_TE_Z - chord * cos(inc))
+	var y := _wing_y + maxf(ax - 0.57, 0.0) * tan(deg_to_rad(dihedral))
+	var le := Vector3(x, y + 0.5 * chord * sin(inc), _wing_te_z - chord * cos(inc))
 	return {le = le, chord = chord, cdir = cdir, tdir = tdir}
 
 
@@ -283,16 +360,17 @@ func _build_wing() -> void:
 	var tools := {}
 	var wf := _wing_frame
 	const CAMBER := 0.02   # NACA 2412
-	const THICK := 0.12
+	var THICK := 0.14 if low_wing else 0.12
+	var k := _half_span / 5.45  # stations below are for the trainer's span
 	_loft(tools, _lifting_rings(wf, -0.6, 0.6, 0.0, 1.0, CAMBER, THICK), BODY, BODY)
 	for sgn in [-1.0, 1.0]:
 		var side := "l" if sgn < 0.0 else "r"
-		_loft(tools, _lifting_rings(wf, 0.6 * sgn, 2.85 * sgn, 0.0, HINGE - 0.01, CAMBER, THICK, [2.6 * sgn]), BODY, BODY)
-		_loft(tools, _lifting_rings(wf, 2.85 * sgn, 3.05 * sgn, 0.0, 1.0, CAMBER, THICK), BODY, BODY)
-		_loft(tools, _lifting_rings(wf, 3.05 * sgn, 5.05 * sgn, 0.0, HINGE - 0.01, CAMBER, THICK), BODY, BODY)
-		_loft(tools, _lifting_rings(wf, 5.05 * sgn, 5.45 * sgn, 0.0, 1.0, CAMBER, THICK), BODY, ACCENT)
-		_add_surface("flap_" + side, wf, 0.62 * sgn, 2.83 * sgn, HINGE, CAMBER, THICK, [2.6 * sgn])
-		_add_surface("aileron_" + side, wf, 3.07 * sgn, 5.03 * sgn, HINGE, CAMBER, THICK)
+		_loft(tools, _lifting_rings(wf, 0.6 * sgn, 2.85 * k * sgn, 0.0, HINGE - 0.01, CAMBER, THICK, [2.6 * k * sgn]), BODY, BODY)
+		_loft(tools, _lifting_rings(wf, 2.85 * k * sgn, 3.05 * k * sgn, 0.0, 1.0, CAMBER, THICK), BODY, BODY)
+		_loft(tools, _lifting_rings(wf, 3.05 * k * sgn, 5.05 * k * sgn, 0.0, HINGE - 0.01, CAMBER, THICK), BODY, BODY)
+		_loft(tools, _lifting_rings(wf, 5.05 * k * sgn, _half_span * sgn, 0.0, 1.0, CAMBER, THICK), BODY, ACCENT)
+		_add_surface("flap_" + side, wf, 0.62 * sgn, 2.83 * k * sgn, HINGE, CAMBER, THICK, [2.6 * k * sgn])
+		_add_surface("aileron_" + side, wf, 3.07 * k * sgn, 5.03 * k * sgn, HINGE, CAMBER, THICK)
 	_commit(tools, self, "Wing")
 
 
@@ -411,7 +489,7 @@ func _streamlined(a: Vector3, b: Vector3, thick: float, chord: float, mat: int, 
 func _build_propeller() -> void:
 	propeller = Node3D.new()
 	propeller.name = "Propeller"
-	propeller.position = Vector3(0, -0.13, -3.03)
+	propeller.position = Vector3(0, -0.13, _stations[0][0] - 0.03)
 	add_child(propeller)
 	var tools := {}
 
@@ -427,8 +505,11 @@ func _build_propeller() -> void:
 		rings.append(ring)
 	_loft(tools, rings, BODY, BODY, Vector3.ZERO, Callable(), BODY)
 
-	# Two twisted blades, turning clockwise as seen from the cockpit.
-	for d in [Vector3.UP, Vector3.DOWN]:
+	# Twisted blades (two or three), turning clockwise as seen from the cockpit.
+	var dirs := []
+	for b in prop_blades:
+		dirs.append(Vector3.UP.rotated(Vector3(0, 0, 1), TAU * b / prop_blades))
+	for d in dirs:
 		_loft(tools, _blade_rings(d, 0.12, 0.86), -1, -1, Vector3.ZERO, Callable(), PROP)
 		_loft(tools, _blade_rings(d, 0.86, 0.95), -1, TIP, Vector3.ZERO, Callable(), TIP)
 	_commit(tools, propeller, "Blades")
@@ -472,7 +553,7 @@ func _blade_rings(d: Vector3, r0: float, r1: float) -> Array:
 
 func _build_lights() -> void:
 	for sgn in [-1.0, 1.0]:
-		var f := _wing_frame(5.46 * sgn)
+		var f := _wing_frame((_half_span + 0.01) * sgn)
 		var pos: Vector3 = f.le + f.cdir * f.chord * 0.12 + Vector3(0.02 * sgn, 0, 0)
 		_light(pos, Color(1, 0.1, 0.05) if sgn < 0.0 else Color(0.1, 1, 0.2))
 	_light(Vector3(0, 0.41, 4.74), Color(1, 1, 1))
@@ -719,6 +800,18 @@ func _build_engine_controls(panel: Node3D) -> void:
 	_box(_flap_knob, Vector3(0.004, 0.004, 0.02), Vector3(0, 0, 0.01), METAL)
 	_box(_flap_knob, Vector3(0.03, 0.01, 0.016), Vector3(0, 0, 0.025), BODY)
 	_label(panel, "FLAPS", Vector3(0.15, -0.14, 0.004))
+
+	if _retractable:
+		# Gear handle: a white knob shaped like a little wheel, in a slot left of the
+		# throttle quadrant. Up = gear up.
+		_box(panel, Vector3(0.012, 0.1, 0.004), Vector3(-0.17, -0.207, 0.003), DARK)
+		_gear_handle = Node3D.new()
+		_gear_handle.position = Vector3(-0.17, -0.245, 0.0)
+		panel.add_child(_gear_handle)
+		_box(_gear_handle, Vector3(0.004, 0.004, 0.03), Vector3(0, 0, 0.015), METAL)
+		var wheel := _cyl(_gear_handle, 0.014, 0.012, Vector3(0, 0, 0.034), BODY)
+		wheel.rotation_degrees.z = 90.0
+		_label(panel, "GEAR", Vector3(-0.17, -0.145, 0.004))
 
 
 ## The wet compass, sitting on the glareshield.

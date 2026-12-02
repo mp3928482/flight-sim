@@ -82,20 +82,26 @@ func _draw() -> void:
 
 func _airspeed(c: Vector2) -> void:
 	_bezel(c)
-	draw_arc(c, R - 7, _asi(33), _asi(85), 24, INK, 6)                       # flap range
-	draw_arc(c, R - 14, _asi(44), _asi(129), 32, Color(0.1, 0.75, 0.2), 8)   # normal
-	draw_arc(c, R - 14, _asi(129), _asi(163), 16, Color(0.95, 0.8, 0.1), 8)  # caution
-	_tick(c, _asi(163), R - 24, R - 2, 4, Color(0.9, 0.1, 0.1))              # never exceed
-	for kt in range(40, 181, 10):
+	var v: Array = aircraft.v_speeds
+	_asi_max = ceilf((float(v[4]) + 15.0) / 20.0) * 20.0
+	draw_arc(c, R - 7, _asi(v[0]), _asi(v[1]), 24, INK, 6)                       # flap range
+	draw_arc(c, R - 14, _asi(v[2]), _asi(v[3]), 32, Color(0.1, 0.75, 0.2), 8)    # normal
+	draw_arc(c, R - 14, _asi(v[3]), _asi(v[4]), 16, Color(0.95, 0.8, 0.1), 8)    # caution
+	_tick(c, _asi(v[4]), R - 24, R - 2, 4, Color(0.9, 0.1, 0.1))                 # never exceed
+	var label_step := 20 if _asi_max <= 180.0 else 40
+	for kt in range(40, int(_asi_max) + 1, 10):
 		_tick(c, _asi(kt), R - (18 if kt % 20 == 0 else 11), R - 2, 2)
-		if kt % 20 == 0:
+		if kt % label_step == 0:
 			_text_at(c + Vector2.from_angle(_asi(kt)) * (R - 38), str(kt), 20)
 	_caption(c, "AIRSPEED", "KNOTS")
 	_needle(c, _asi(aircraft.ias * 1.94384), R - 10, 4)
 
 
+var _asi_max := 180.0
+
+
 func _asi(kt: float) -> float:
-	return -PI / 2.0 + TAU * (0.04 + (clampf(kt, 30.0, 180.0) - 40.0) / 140.0 * 0.88)
+	return -PI / 2.0 + TAU * (0.04 + (clampf(kt, 30.0, _asi_max) - 40.0) / (_asi_max - 40.0) * 0.88)
 
 
 func _attitude(c: Vector2) -> void:
@@ -389,7 +395,10 @@ func _annunciators() -> void:
 	var lights := [
 		["OIL PRESS", rpm < 500.0, Color(1, 0.15, 0.1)],
 		["LOW VAC", rpm < 500.0, AMBER],
-		["VOLTS", false, Color(1, 0.15, 0.1)],
+		["GEAR DN" if aircraft.gear_position >= 1.0 else "GEAR",
+			aircraft.retractable and (aircraft.gear_position > 0.0),
+			Color(0.2, 0.9, 0.3) if aircraft.gear_position >= 1.0 else Color(1, 0.15, 0.1)]
+			if aircraft.retractable else ["VOLTS", false, Color(1, 0.15, 0.1)],
 		["STALL", aircraft.stalled and not aircraft.on_ground and blink, Color(1, 0.15, 0.1)],
 		["AP", aircraft.autopilot.engaged, LCD],
 		["FLAPS", aircraft.flap_position > 0.05, AMBER],

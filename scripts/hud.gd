@@ -85,7 +85,7 @@ func _ready() -> void:
 
 	var help := Label.new()
 	_help = help
-	help.text = "W/S pitch · A/D roll · Q/E rudder · Shift/Ctrl throttle · [ ] trim · F/G flaps · B brakes · C camera · J/K look · V weather · X stick feel · U auto-rudder · M sound · L day/night · O location · R runway · T air start\nTab map · N destination · P autopilot hold · H fly to destination · PgUp/PgDn alt · , . hdg"
+	help.text = "W/S pitch · A/D roll · Q/E rudder · Shift/Ctrl throttle · [ ] trim · F/G flaps · B brakes · C camera · J/K look · V weather · X stick feel · U auto-rudder · M sound · L day/night · O location · Y aircraft · I gear · R runway · T air start\nTab map · N destination · P autopilot hold · H fly to destination · PgUp/PgDn alt · , . hdg · Esc menu"
 	help.add_theme_font_size_override("font_size", 14)
 	help.add_theme_color_override("font_color", Color(1, 1, 1, 0.7))
 	help.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
@@ -116,6 +116,7 @@ func _process(delta: float) -> void:
 		"RPM      %5.0f" % a.engine_rpm,
 		"TRIM     %+5.0f %%" % (a.trim * 200.0),
 		"FLAPS    %5s" % ("UP" if a.flaps == 0 else "%d°" % roundi(a.flap_deg[a.flaps])),
+		"GEAR    %6s" % ("fixed" if not a.retractable else ("DOWN" if a.gear_position >= 1.0 else ("UP" if a.gear_position <= 0.0 else "moving"))),
 		"BRAKE    %5s" % ("ON" if a.brakes > 0.1 else "off"),
 		"WIND  %03d°/%2.0f kt" % [int(round(a.wind_from_deg)) % 360, a.wind_speed_kt],
 		"WX  %s" % a.weather_name,
@@ -137,7 +138,15 @@ func _process(delta: float) -> void:
 		_terrain_timer = 0.25
 		_terrain_alert = _terrain_ahead()
 	_terrain.visible = _terrain_alert and int(Time.get_ticks_msec() / 300) % 2 == 0
-	_warning.visible = a.stalled and not a.on_ground and int(Time.get_ticks_msec() / 250) % 2 == 0
+	var flash := int(Time.get_ticks_msec() / 250) % 2 == 0
+	if a.stalled and not a.on_ground:
+		_warning.text = "STALL"
+		_warning.visible = flash
+	elif a.gear_warning:
+		_warning.text = "GEAR UP"
+		_warning.visible = flash
+	else:
+		_warning.visible = false
 
 
 ## A simple terrain awareness check: does the path over the next 25 s (straight ahead,

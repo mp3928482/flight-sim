@@ -10,7 +10,8 @@ extends Node
 ##   name           shown in notices and on the map
 ##   origin         [lat, lon]: the middle of the world, usually the home airport
 ##   airports       [[name, ICAO, lat, lon, elevation m, runway true heading (of the
-##                  lower-numbered end), length m, width m], ...]; the first is home
+##                  lower-numbered end), length m, width m, "10/28" runway numbers
+##                  (optional)], ...]; the first is home unless the start menu picks another
 ##   lakes          [[level m, lat min, lat max, lon min, lon max], ...]: flat lake surfaces
 ##   sea            true for coasts and islands: an ocean at sea level
 ##   water_color    [r, g, b] of lakes
@@ -34,6 +35,9 @@ const DEFAULT := "alps"
 var ids: Array[String] = []
 var id := DEFAULT
 var data := {}
+## Which of the location's airports to start at (index into its airports). The start
+## menu sets it; it's remembered with the location.
+var start_airport := 0
 
 
 func _ready() -> void:
@@ -46,12 +50,32 @@ func _ready() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SETTINGS) == OK:
 		id = cfg.get_value("world", "location", DEFAULT)
+		start_airport = cfg.get_value("world", "airport", 0)
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--location="):
 			id = arg.trim_prefix("--location=")
 	if not id in ids:
 		id = DEFAULT if DEFAULT in ids else (ids[0] if not ids.is_empty() else "")
 	_load()
+
+
+## A location's settings without making it current (for the start menu).
+func read_location(loc_id: String) -> Dictionary:
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string("%s/%s/location.json" % [DIR, loc_id]))
+	return parsed if parsed is Dictionary else {}
+
+
+## Make a location (and an airport there) current and remember the choice.
+func choose(loc_id: String, airport: int) -> void:
+	if loc_id in ids:
+		id = loc_id
+		start_airport = airport
+		_load()
+		var cfg := ConfigFile.new()
+		cfg.load(SETTINGS)
+		cfg.set_value("world", "location", id)
+		cfg.set_value("world", "airport", start_airport)
+		cfg.save(SETTINGS)
 
 
 func _load() -> void:
@@ -83,12 +107,7 @@ func osm_dir() -> String:
 func next_location() -> void:
 	if ids.size() < 2:
 		return
-	id = ids[(ids.find(id) + 1) % ids.size()]
-	var cfg := ConfigFile.new()
-	cfg.load(SETTINGS)
-	cfg.set_value("world", "location", id)
-	cfg.save(SETTINGS)
-	_load()
+	choose(ids[(ids.find(id) + 1) % ids.size()], 0)
 	get_tree().reload_current_scene()
 
 
