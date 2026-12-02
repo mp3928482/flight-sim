@@ -264,7 +264,7 @@ func fly(delta: float) -> void:
 	var rate := 1.5 * delta  # servo speed
 	a.aileron = move_toward(a.aileron, aileron_cmd, rate)
 	a.elevator = move_toward(a.elevator, elevator_cmd, rate)
-	var pilot_rudder := Input.get_axis("yaw_left", "yaw_right") if a.player_controlled else 0.0
+	var pilot_rudder := Input.get_axis("yaw_left", "yaw_right") if a.player_controlled and not Input.is_action_pressed("look_hold") else 0.0
 	a.rudder = clampf(pilot_rudder + rudder_cmd, -1.0, 1.0)
 
 

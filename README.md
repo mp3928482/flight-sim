@@ -106,9 +106,10 @@ On Hyprland the window tiles. Toggle floating if you want the 1600×900 window.
 | Rudder / nosewheel | Q / E | Right stick X |
 | Throttle | Shift / Ctrl (or = / -) | RT / LT |
 | Elevator trim | `[` / `]` | D-pad ↑ ↓ |
-| Flaps down / up | F / G | RB / LB |
+| Flaps down / up (UP, 10°, 20°, 30°) | F / G | RB / LB |
 | Brakes | B or Space | A |
-| Camera (chase/cockpit) | C | Y |
+| Camera (chase/cockpit) | C | Y (tap) |
+| Look left / right | J / K, or drag with the right mouse button | Hold Y + right stick |
 | Reset on nearest runway / air start | R / T | Back / Start |
 | Cycle weather | V | Left stick click |
 | Day / dusk / night | L | — |
@@ -234,7 +235,7 @@ scripts/scenery.gd      tree, house and noise-texture builders (shared)
 shaders/terrain.gdshader   procedural ground: grass, fields, towns, rivers, rock, glaciers, snow
 shaders/road.gdshader      roads and railways, with markings
 shaders/water.gdshader     rivers and lakes
-scripts/camera_rig.gd   chase/cockpit camera (reads interpolated transform)
+scripts/camera_rig.gd   chase/cockpit camera with look-around (reads interpolated transform)
 scripts/hud.gd          text HUD, stall and terrain warnings, autopilot status
 scripts/windsock.gd     runway windsock driven by the wind and gusts
 scripts/sound.gd        synthesised engine, wind, stall horn, tyre and flap sounds
@@ -288,10 +289,9 @@ about a second of opposite rudder and forward stick.
    autothrottle.
 4. **More airfields:** Bern-Belp, Saanen and Reichenbach are one line each in `airport_list`
    (widen the OSM bake area for the first two).
-5. **Cockpit look-around:** let the mouse or right stick (with a modifier) pan the cockpit camera.
-6. **Engine management:** make the mixture, carb heat and magneto controls work, and let the
+5. **Engine management:** make the mixture, carb heat and magneto controls work, and let the
    fuel gauges' burn affect weight and balance.
-7. **Night scenery:** lit windows in towns and street lights along roads.
-8. **Your own aircraft model:** import a glTF in place of the `Airframe` node. Keep the
+6. **Night scenery:** lit windows in towns and street lights along roads.
+7. **Your own aircraft model:** import a glTF in place of the `Airframe` node. Keep the
    control-surface pivots, or call your own animation from `update_visuals()`.
-9. **Higher fidelity:** bind JSBSim through GDExtension and use Godot only for rendering and input.
+8. **Higher fidelity:** bind JSBSim through GDExtension and use Godot only for rendering and input.

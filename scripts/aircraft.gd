@@ -63,11 +63,11 @@ var weather_name := "Light breeze"
 @export var cd_0 := 0.032          # parasitic drag
 @export var induced_k := 0.054     # induced drag factor: CD += k·CL²
 @export var cy_beta := -0.35       # side force from sideslip
-@export var flap_deg: Array[float] = [0.0, 10.0, 30.0]
-@export var flap_cl: Array[float] = [0.0, 0.35, 0.7]
-@export var flap_cd: Array[float] = [0.0, 0.02, 0.06]
-@export var flap_cm: Array[float] = [0.0, 0.012, 0.03]  # nose-up "balloon" as flaps extend
-@export var flap_stall_deg: Array[float] = [0.0, -1.0, -2.0]  # flaps stall the wing a little earlier
+@export var flap_deg: Array[float] = [0.0, 10.0, 20.0, 30.0]
+@export var flap_cl: Array[float] = [0.0, 0.35, 0.55, 0.7]
+@export var flap_cd: Array[float] = [0.0, 0.02, 0.035, 0.06]
+@export var flap_cm: Array[float] = [0.0, 0.012, 0.021, 0.03]  # nose-up "balloon" as flaps extend
+@export var flap_stall_deg: Array[float] = [0.0, -1.0, -1.5, -2.0]  # flaps stall the wing a little earlier
 @export var flap_rate := 0.4       # notches per second (flaps are electric and slow)
 
 @export_group("Stability and control")
@@ -279,7 +279,9 @@ func _read_input(delta: float) -> void:
 	if not autopilot.engaged:  # otherwise the autopilot moves the surfaces
 		elevator = move_toward(elevator, _expo(Input.get_axis("pitch_down", "pitch_up")) * pitch_authority, step)
 		aileron = move_toward(aileron, _expo(Input.get_axis("roll_left", "roll_right")) * roll_authority, step)
-		rudder = move_toward(rudder, _expo(Input.get_axis("yaw_left", "yaw_right")), step)
+		# While Y is held the right stick looks around instead of steering.
+		var yaw_in := 0.0 if Input.is_action_pressed("look_hold") else Input.get_axis("yaw_left", "yaw_right")
+		rudder = move_toward(rudder, _expo(yaw_in), step)
 
 	if throttle_axis >= 0:
 		# Most throttle levers read -1 at full power and +1 at idle.

@@ -406,10 +406,10 @@ func _annunciators() -> void:
 	var top := 190.0
 	var fx := W * 0.28
 	draw_rect(Rect2(fx - 10, top, 20, 220), Color(0.02, 0.02, 0.02))
-	var deg_now: float = [0.0, 10.0, 30.0][mini(int(aircraft.flap_position), 2)]
-	if aircraft.flap_position < 2.0:
-		var f: float = aircraft.flap_position - floorf(aircraft.flap_position)
-		deg_now = lerpf(deg_now, [10.0, 30.0][mini(int(aircraft.flap_position), 1)], f)
+	var table: Array = aircraft.flap_deg
+	var fp: float = aircraft.flap_position
+	var i := mini(int(fp), table.size() - 2)
+	var deg_now: float = lerpf(table[i], table[i + 1], fp - i)
 	for d in [0, 10, 20, 30]:
 		var yy: float = top + 10 + d / 30.0 * 200.0
 		draw_line(Vector2(fx + 14, yy), Vector2(fx + 30, yy), INK, 2.0)

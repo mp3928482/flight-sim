@@ -31,6 +31,15 @@ func _ready() -> void:
 	_add("flaps_down", [_key(KEY_F), _btn(JOY_BUTTON_RIGHT_SHOULDER)])
 	_add("flaps_up", [_key(KEY_G), _btn(JOY_BUTTON_LEFT_SHOULDER)])
 	_add("camera_toggle", [_key(KEY_C), _btn(JOY_BUTTON_Y)])
+	# Look around: J / K (or hold the right mouse button and drag). On a gamepad, hold Y and
+	# use the right stick; a quick tap of Y still switches camera.
+	_add("look_left", [_key(KEY_J)])
+	_add("look_right", [_key(KEY_K)])
+	_add("look_hold", [_btn(JOY_BUTTON_Y)])
+	_add("look_pad_left", [_axis(JOY_AXIS_RIGHT_X, -1.0)], 0.15)
+	_add("look_pad_right", [_axis(JOY_AXIS_RIGHT_X, 1.0)], 0.15)
+	_add("look_pad_up", [_axis(JOY_AXIS_RIGHT_Y, -1.0)], 0.15)
+	_add("look_pad_down", [_axis(JOY_AXIS_RIGHT_Y, 1.0)], 0.15)
 	_add("reset_runway", [_key(KEY_R), _btn(JOY_BUTTON_BACK)])
 	_add("reset_air", [_key(KEY_T), _btn(JOY_BUTTON_START)])
 	_add("weather", [_key(KEY_V), _btn(JOY_BUTTON_LEFT_STICK)])

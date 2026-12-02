@@ -85,7 +85,7 @@ func _ready() -> void:
 
 	var help := Label.new()
 	_help = help
-	help.text = "W/S pitch · A/D roll · Q/E rudder · Shift/Ctrl throttle · [ ] trim · F/G flaps · B brakes · C camera · V weather · X stick feel · M sound · L day/night · R runway · T air start\nTab map · N destination · P autopilot hold · H fly to destination · PgUp/PgDn alt · , . hdg"
+	help.text = "W/S pitch · A/D roll · Q/E rudder · Shift/Ctrl throttle · [ ] trim · F/G flaps · B brakes · C camera · J/K look · V weather · X stick feel · M sound · L day/night · R runway · T air start\nTab map · N destination · P autopilot hold · H fly to destination · PgUp/PgDn alt · , . hdg"
 	help.add_theme_font_size_override("font_size", 14)
 	help.add_theme_color_override("font_color", Color(1, 1, 1, 0.7))
 	help.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
@@ -115,7 +115,7 @@ func _process(delta: float) -> void:
 		"THR      %5.0f %%" % (a.throttle * 100.0),
 		"RPM      %5.0f" % a.engine_rpm,
 		"TRIM     %+5.0f %%" % (a.trim * 200.0),
-		"FLAPS    %5s" % ["UP", "10°", "30°"][a.flaps],
+		"FLAPS    %5s" % ("UP" if a.flaps == 0 else "%d°" % roundi(a.flap_deg[a.flaps])),
 		"BRAKE    %5s" % ("ON" if a.brakes > 0.1 else "off"),
 		"WIND  %03d°/%2.0f kt" % [int(round(a.wind_from_deg)) % 360, a.wind_speed_kt],
 		"WX  %s" % a.weather_name,
