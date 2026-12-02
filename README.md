@@ -67,6 +67,7 @@ On Hyprland the window tiles. Toggle floating if you want the 1600×900 window.
 | Reset on runway / air start | R / T | Back / Start |
 | Cycle weather | V | Left stick click |
 | Stick feel: Gentle / Normal / Sharp | X | Right stick click |
+| Sound on / off | M | — |
 
 **First flight:** hold Shift to reach full throttle. Like a real single-engine prop plane, it
 pulls left on the takeoff roll, so hold a little right rudder (E, or the right stick) to stay on
@@ -96,6 +97,21 @@ Aircraft node. To check a controller, run
 All bindings are in `scripts/controls.gd`. For a HOTAS with an absolute throttle
 lever, set `throttle_axis` on the Aircraft node to the lever's axis index.
 
+## Sound
+
+All sound is synthesised at startup by `scripts/sound.gd`, so there are no audio files:
+- **Engine:** a 4-cylinder firing pattern plus the 2-blade propeller buzz. The pitch follows the
+  real RPM (about 22 Hz at idle, 80 Hz at 2,400 rpm), and the volume rises with power.
+- **Wind:** a rush that grows with airspeed.
+- **Stall horn:** the reedy Cessna stall horn, from about 5° before the stall.
+- **Ground:** tyre rumble on the ground and a screech on touchdown.
+- **Flaps and buffet:** flap-motor whine while the flaps travel, and a low rumble in the stall
+  buffet.
+
+In the cockpit view a low-pass filter muffles everything, as through the cabin walls. A limiter
+on the "Aircraft" audio bus stops loud moments from clipping. Change `master_volume_db` in
+`sound.gd` to make it louder or quieter overall.
+
 ## Layout
 
 ```
@@ -116,6 +132,7 @@ shaders/water.gdshader     rivers and lakes
 scripts/camera_rig.gd   chase/cockpit camera (reads interpolated transform)
 scripts/hud.gd          text HUD + stall warning
 scripts/windsock.gd     runway windsock driven by the wind and gusts
+scripts/sound.gd        synthesised engine, wind, stall horn, tyre and flap sounds
 scripts/controls.gd     autoload, builds the input map
 ```
 
@@ -162,9 +179,8 @@ about a second of opposite rudder and forward stick.
 1. **Real land cover:** place forests, lakes, rivers, roads and towns from OpenStreetMap,
    and use aerial imagery as the ground texture (swisstopo SWISSIMAGE is free).
 2. **More airfields:** add Bern-Belp, Saanen and the Meiringen air base as extra `Airfield` nodes.
-3. **Sound:** an engine loop pitched by `engine_rpm`, wind noise from `airspeed`, and a stall horn.
-4. **Cockpit look-around:** let the mouse or right stick (with a modifier) pan the cockpit camera.
-5. **Engine management:** mixture, carb heat, magnetos, fuel burn and weight and balance.
-6. **Your own aircraft model:** import a glTF in place of the `Airframe` node. Keep the
+3. **Cockpit look-around:** let the mouse or right stick (with a modifier) pan the cockpit camera.
+4. **Engine management:** mixture, carb heat, magnetos, fuel burn and weight and balance.
+5. **Your own aircraft model:** import a glTF in place of the `Airframe` node. Keep the
    control-surface pivots, or call your own animation from `update_visuals()`.
-7. **Higher fidelity:** bind JSBSim through GDExtension and use Godot only for rendering and input.
+6. **Higher fidelity:** bind JSBSim through GDExtension and use Godot only for rendering and input.

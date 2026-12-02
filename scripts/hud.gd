@@ -50,7 +50,7 @@ func _ready() -> void:
 		_notice_time = 2.5)
 
 	var help := Label.new()
-	help.text = "W/S pitch · A/D roll · Q/E rudder · Shift/Ctrl throttle · [ ] trim · F/G flaps · B brakes · C camera · V weather · X stick feel · R runway · T air start"
+	help.text = "W/S pitch · A/D roll · Q/E rudder · Shift/Ctrl throttle · [ ] trim · F/G flaps · B brakes · C camera · V weather · X stick feel · M sound · R runway · T air start"
 	help.add_theme_font_size_override("font_size", 14)
 	help.add_theme_color_override("font_color", Color(1, 1, 1, 0.7))
 	help.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)

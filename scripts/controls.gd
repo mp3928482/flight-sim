@@ -9,6 +9,7 @@ extends Node
 ## throttle lever).
 
 func _ready() -> void:
+	get_tree().auto_accept_quit = false  # quit_game() handles closing the window
 	# Primary flight controls. Stick back = nose up.
 	_add("pitch_up", [_key(KEY_S), _key(KEY_DOWN), _axis(JOY_AXIS_LEFT_Y, 1.0)])
 	_add("pitch_down", [_key(KEY_W), _key(KEY_UP), _axis(JOY_AXIS_LEFT_Y, -1.0)])
@@ -39,7 +40,20 @@ func _ready() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("quit"):
-		get_tree().quit()
+		quit_game()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		quit_game()
+
+
+## Release audio before the scene is torn down (playing sounds freed during the final
+## teardown leak warnings in Godot 4.7), then quit.
+func quit_game() -> void:
+	get_tree().call_group("sound", "queue_free")
+	await get_tree().process_frame
+	get_tree().quit()
 
 
 func _add(action: StringName, events: Array, deadzone := 0.12) -> void:

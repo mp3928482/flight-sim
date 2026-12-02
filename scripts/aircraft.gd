@@ -184,6 +184,9 @@ func _ready() -> void:
 	angular_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
 	angular_damp = 0.3
 	_build_gear()
+	var sound := preload("res://scripts/sound.gd").new()
+	sound.name = "Sound"
+	add_child(sound)
 	_gust.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	_gust.frequency = 1.0
 	_gust.fractal_octaves = 3
