@@ -7,6 +7,7 @@ config_version=5
 
 config/name="Flight Sim Starter"
 run/main_scene="res://scenes/main.tscn"
+config/icon="res://icon.svg"
 config/features=PackedStringArray("4.7", "Forward Plus")
 
 [autoload]
