@@ -22,8 +22,16 @@ picks one for a single run. Each location is a folder in `data/locations/` with 
   offshore (shaded from the water depth behind it), with foam at the shore. The coastline comes
   from OpenStreetMap; the elevation tiles are flat at 0 m over most of this sea, so the sea floor
   is made up from distance to the shore. Touch the water and you've ditched: R or T to go again.
-- **Look:** dry scrub forest on the hills, sunburnt grass, sandy beaches, palms along the shore
-  and in town, pastel houses with red and white roofs.
+- **Look:** dry scrub forest on the hills, sunburnt grass, sandy beaches, coconut palms along
+  the shore and in town (curved, ringed trunks, feathery fronds, coconuts), and pastel houses
+  with red and white roofs.
+- **Boats:** sloops and charter catamarans moored in the sheltered bays with their bows into
+  the trade wind, and yachts sailing offshore on a reach, heeled to leeward. They all rock on
+  the swell.
+- **The Soggy Dollar Bar** on White Bay, Jost Van Dyke: the beach bar with its sign, umbrellas
+  and loungers on the sand, palms, and a crowd of boats anchored off the beach (you're meant
+  to swim ashore). It's labelled on the map. Landmarks like this are listed in
+  `location.json` and built in full detail as soon as you're nearby.
 - **Weather:** the easterly trade wind (the weather presets turn about it, so "Light breeze" is
   straight down runway 10), and the transponder shows the US VFR code 1200.
 
@@ -147,7 +155,7 @@ On Hyprland the window tiles. Toggle floating if you want the 1600×900 window.
 | Auto-rudder on / off (on at start) | U | — |
 | Sound on / off | M | — |
 | Map | Tab | B |
-| Map zoom | Z steps out (then back to closest), mouse wheel in / out | Right stick up / down (map open) |
+| Map zoom | Z steps out (then back to closest), mouse wheel in / out | Right stick pushed straight up / down, one step per push (map open) |
 | Pick destination | N (or , . with the map open) | D-pad ← → (map open) |
 | Autopilot on (hold heading and altitude) / off | P | X |
 | Autopilot: fly to destination / back to heading hold | H, or P with the map open | X (map open) |
@@ -273,6 +281,8 @@ shaders/terrain.gdshader   procedural ground: grass, fields, towns, rivers, rock
 shaders/road.gdshader      roads and railways, with markings
 shaders/water.gdshader     rivers and lakes
 shaders/ocean.gdshader     the sea: depth-tinted shallows, foam, swell
+scripts/coast_scenery.gd   sailboats, catamarans, and beach landmarks (the beach bar)
+shaders/boat.gdshader      boats rolling, pitching and heaving on the swell
 scripts/camera_rig.gd   chase/cockpit camera with look-around (reads interpolated transform)
 scripts/hud.gd          text HUD, stall and terrain warnings, autopilot status
 scripts/windsock.gd     runway windsock driven by the wind and gusts

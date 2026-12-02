@@ -21,6 +21,11 @@ extends Node
 ##   shore_color    [r, g, b]: mud or sand at the water's edge
 ##   map_heights    [green → tan, tan → rock, rock → snow] m, for the map's elevation tint
 ##   squawk         the VFR transponder code shown on the radio stack
+##   bare_forest    tree cover (0..1) on land OpenStreetMap says nothing about
+##   dryness        0..1, how sunburnt the grass is
+##   boats          true: sailboats moored in sheltered bays and sailing offshore
+##   landmarks      [[kind, name, lat, lon, facing °], ...] built in full detail, e.g.
+##                  ["beach_bar", "Soggy Dollar Bar", 18.44319, -64.76382, 180.0]
 
 const DIR := "res://data/locations"
 const SETTINGS := "user://settings.cfg"

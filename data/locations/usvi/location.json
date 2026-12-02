@@ -17,6 +17,10 @@
 	"wind_from": 90.0,
 	"squawk": "1200",
 	"bare_forest": 0.55,
+	"boats": true,
+	"landmarks": [
+		["beach_bar", "Soggy Dollar Bar", 18.44319, -64.76382, 180.0]
+	],
 	"dryness": 0.55,
 	"shore_color": [0.86, 0.80, 0.64],
 	"map_heights": [200.0, 9000.0, 9999.0]

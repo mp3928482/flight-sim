@@ -60,8 +60,8 @@ func _ready() -> void:
 	_add("map", [_key(KEY_TAB), _btn(JOY_BUTTON_B)])
 	# Map zoom: Z cycles, the mouse wheel and the right stick (up/down) zoom in and out.
 	_add("map_zoom", [_key(KEY_Z)])
-	_add("map_zoom_in", [_axis(JOY_AXIS_RIGHT_Y, -1.0)], 0.5)
-	_add("map_zoom_out", [_axis(JOY_AXIS_RIGHT_Y, 1.0)], 0.5)
+	_add("map_zoom_in", [_axis(JOY_AXIS_RIGHT_Y, -1.0)], 0.2)
+	_add("map_zoom_out", [_axis(JOY_AXIS_RIGHT_Y, 1.0)], 0.2)
 	_add("quit", [_key(KEY_ESCAPE)])
 
 

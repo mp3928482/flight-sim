@@ -64,6 +64,11 @@ extends Node3D
 @export var shore_color := Color(0.44, 0.40, 0.29)
 @export var map_heights := [800.0, 1900.0, 2900.0]
 @export var bare_forest := 0.0     # tree cover on land OSM leaves blank
+@export var boats := false         # sailboats in the bays and offshore
+## Landmarks built in full detail wherever you are: [kind, name, lat, lon, facing °].
+## Kinds: "beach_bar" (see CoastScenery.beach_bar).
+@export var landmarks: Array = []
+var prevailing_wind := 340.0
 @export_range(0.0, 1.0) var dryness := 0.0  # sunburnt grass
 
 @export_group("Nodes")
@@ -100,6 +105,8 @@ var _rebuild_later := []
 var _task_ids: Array[int] = []
 var _missing := 0
 var _ocean: MeshInstance3D
+var _keepout := []            # [Vector2 centre, radius]: no trees or houses (landmarks)
+var _landmarks_pending := []  # [kind, name, Vector2 local, facing °] waiting for their ground
 var _sea_body: StaticBody3D
 
 
@@ -131,6 +138,12 @@ func _ready() -> void:
 			land_cover.w, land_cover.h, land_cover.lines.size(), Time.get_ticks_msec() - t0])
 	else:
 		print("No baked OpenStreetMap data in %s; using procedural land cover" % osm_dir)
+	for lm in landmarks:
+		var lp := dem.latlon_to_local(lm[2], lm[3])
+		_landmarks_pending.append([lm[0], lm[1], lp, float(lm[4])])
+		_keepout.append([lp, 45.0])
+		if land_cover.loaded:
+			land_cover.places.append([lm[1], lp, 2])  # labelled on the map
 	for lake in lakes:
 		var a := dem.latlon_to_local(lake[2], lake[3])  # north-west corner (lat max → smaller z)
 		var b := dem.latlon_to_local(lake[1], lake[4])
@@ -307,6 +320,9 @@ func _apply_location() -> void:
 	c = locs.get_value("shore_color", [shore_color.r, shore_color.g, shore_color.b])
 	shore_color = Color(c[0], c[1], c[2])
 	bare_forest = locs.get_value("bare_forest", bare_forest)
+	boats = locs.get_value("boats", boats)
+	landmarks = locs.get_value("landmarks", landmarks)
+	prevailing_wind = float(locs.get_value("wind_from", prevailing_wind))
 	dryness = locs.get_value("dryness", dryness)
 	location_name = locs.display_name()
 
@@ -351,6 +367,7 @@ func _process(delta: float) -> void:
 		if _ocean:
 			var cam := _camera_abs()
 			_ocean.position = Vector3(snappedf(cam.x, 1000.0), 0.0, snappedf(cam.z, 1000.0))
+		_build_landmarks()
 		_update_scenery()  # first, so nearby trees and houses aren't stuck behind distant terrain
 		_update_chunks()
 		_update_collision()
@@ -696,6 +713,9 @@ func _scenery_done(cell: Vector2i, x0: float, z0: float, data: Dictionary) -> vo
 		["conifers", Scenery.conifer_mesh()],
 		["broadleaf", Scenery.broadleaf_mesh()],
 		["palms", Scenery.palm_mesh()],
+		["boats_moored", CoastScenery.boat_mesh("moored")],
+		["boats_sailing", CoastScenery.boat_mesh("sailing")],
+		["catamarans", CoastScenery.boat_mesh("catamaran")],
 		["houses_red", Scenery.house_mesh(Color(0.6, 0.22, 0.15) if caribbean else Color(0.55, 0.2, 0.13), Vector3(8, 5, 11))],
 		["houses_grey", Scenery.house_mesh(Color(0.86, 0.86, 0.83) if caribbean else Color(0.3, 0.31, 0.33), Vector3(8, 5, 11))],
 		["barns", Scenery.house_mesh(Color(0.35, 0.36, 0.37), Vector3(12, 6, 20))],
@@ -726,7 +746,8 @@ func _scenery_done(cell: Vector2i, x0: float, z0: float, data: Dictionary) -> vo
 func _scenery_data(x0: float, z0: float, size: float, attempts: int, seed: int, s: Sampler) -> Dictionary:
 	var out := {}
 	var tropical := trees == "tropical"
-	for k in ["conifers", "broadleaf", "palms", "houses_red", "houses_grey", "barns", "sheds"]:
+	for k in ["conifers", "broadleaf", "palms", "boats_moored", "boats_sailing", "catamarans",
+			"houses_red", "houses_grey", "barns", "sheds"]:
 		var xf: Array[Transform3D] = []
 		var cols: Array[Color] = []
 		out[k] = [xf, cols]
@@ -784,6 +805,9 @@ func _scenery_data(x0: float, z0: float, size: float, attempts: int, seed: int, 
 			var autumn := rng.randf() < 0.06
 			place.call("broadleaf", x, z, rng.randf() * TAU, Vector3(sc, sc * rng.randf_range(0.85, 1.2), sc),
 				Color(2.6, 1.2, 0.4) * tint if autumn else Color(tint, tint * rng.randf_range(0.95, 1.1), tint * 0.9))
+
+	if boats and osm and lc.has_sea:
+		_scatter_boats(out, x0, z0, size, rng, s)
 
 	var tints := [Color(1, 1, 1), Color(1, 0.95, 0.85), Color(0.95, 0.9, 0.78), Color(0.85, 0.85, 0.85)]
 	if houses == "caribbean":
@@ -858,6 +882,147 @@ func _scenery_data(x0: float, z0: float, size: float, attempts: int, seed: int, 
 						continue  # not in the lake
 					house.call(p.x, p.z, atan2(street[1].x, street[1].z) + (0.0 if side < 0.0 else PI))
 	return out
+
+
+## Sailboats and catamarans: moored in sheltered bays with their bows into the wind, and
+## a few sailing offshore on a reach, heeled to leeward. Worker thread.
+func _scatter_boats(out: Dictionary, x0: float, z0: float, size: float, rng: RandomNumberGenerator, s: Sampler) -> void:
+	var lc := s.lc
+	var placed := PackedVector2Array()
+	for a in 160:
+		var x := x0 + rng.randf() * size
+		var z := z0 + rng.randf() * size
+		if lc.class_at(x, z) != LandCover.SEA or s.in_corridor(x, z):
+			continue
+		var d := lc.shore_distance(x, z)
+		if d < 35.0:
+			continue
+		var p := Vector2(x, z)
+		var crowded := false
+		for q in placed:
+			if q.distance_squared_to(p) < 35.0 * 35.0:
+				crowded = true
+				break
+		if crowded:
+			continue
+		var moored := false
+		if d < 600.0:
+			# How sheltered: land on how many of eight sides within 900 m.
+			var sides := 0
+			for k in 8:
+				var dir := Vector2.from_angle(TAU * k / 8.0)
+				for r in [250.0, 550.0, 900.0]:
+					var q: Vector2 = p + dir * r
+					if lc.land_fraction(q.x, q.y) > 0.5:
+						sides += 1
+						break
+			var shelter := sides / 8.0
+			moored = rng.randf() < 0.9 * shelter * shelter * exp(-d / 260.0)
+		if not moored and not (d > 300.0 and rng.randf() < 0.012):
+			continue
+		placed.append(p)
+		var col: Color = CoastScenery.HULL_COLORS[rng.randi() % CoastScenery.HULL_COLORS.size()]
+		var pos := Vector3(x - x0, 0.0, z - z0)
+		if moored:
+			# Bow into the wind (heading = where the wind comes from), swinging a little.
+			var hdg := prevailing_wind + rng.randf_range(-15.0, 15.0)
+			var kind := "catamarans" if rng.randf() < 0.35 else "boats_moored"
+			out[kind][0].append(Transform3D(Basis(Vector3.UP, -deg_to_rad(hdg)), pos))
+			out[kind][1].append(col)
+		else:
+			# On a reach: the wind 50–110° off the bow, on either side.
+			var rel := rng.randf_range(50.0, 110.0)
+			var starboard := rng.randf() < 0.5
+			var hdg := prevailing_wind - rel if starboard else prevailing_wind + rel
+			var heel := Basis(Vector3.BACK, deg_to_rad(rng.randf_range(8.0, 16.0)))  # to port
+			var b := Basis(Vector3.UP, -deg_to_rad(hdg)) * heel
+			if not starboard:
+				b = b * Basis.from_scale(Vector3(-1, 1, 1))  # mirrored: sails and heel to starboard
+			out["boats_sailing"][0].append(Transform3D(b, pos))
+			out["boats_sailing"][1].append(col)
+
+
+# ---------------------------------------------------------------- landmarks
+
+## Builds each landmark once the detailed ground under it has loaded.
+func _build_landmarks() -> void:
+	for lm in _landmarks_pending.duplicate():
+		var c: Vector2 = lm[2]
+		dem.request_rect(dem.fine_zoom, c.x - 400, c.y - 400, c.x + 400, c.y + 400)
+		if not dem.rect_ready(dem.fine_zoom, c.x - 400, c.y - 400, c.x + 400, c.y + 400):
+			continue
+		_landmarks_pending.erase(lm)
+		var s := _sampler(c.x - 600, c.y - 600, c.x + 600, c.y + 600, true)
+		match lm[0]:
+			"beach_bar":
+				_build_beach_bar(lm[1], c, lm[3], s)
+
+
+## A beach bar facing `facing` (compass °, towards the sea), with umbrellas and loungers on
+## the sand in front, palms around it and boats anchored off the beach.
+func _build_beach_bar(title: String, c: Vector2, facing: float, s: Sampler) -> void:
+	var root := Node3D.new()
+	root.name = "Landmark_" + title.validate_node_name()
+	add_child(root)
+	# Local frame: -Z towards the sea.
+	var yaw := -deg_to_rad(facing)
+	var basis := Basis(Vector3.UP, yaw)
+	var fwd := basis * Vector3.FORWARD
+	var right := basis * Vector3.RIGHT
+	var ground := func(p: Vector2) -> float:
+		return s.height(p.x, p.y)
+	var bar := CoastScenery.beach_bar(title)
+	var h0: float = maxf(ground.call(c), 0.8)
+	bar.transform = Transform3D(basis, Vector3(c.x, h0 - 0.2, c.y))
+	root.add_child(bar)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(title)
+	# Umbrellas in two loose rows on the sand, as long as it is sand and not sea.
+	for row in 2:
+		for k in range(-5, 6):
+			var p := c + Vector2(fwd.x, fwd.z) * (16.0 + row * 9.0 + rng.randf_range(-1.5, 1.5)) 				+ Vector2(right.x, right.z) * (k * 8.0 + rng.randf_range(-1.5, 1.5))
+			var h: float = ground.call(p)
+			if h < 0.6 or s.lc.class_at(p.x, p.y) == LandCover.SEA:
+				continue
+			var u := CoastScenery.umbrella_set(k * 7 + row)
+			u.transform = Transform3D(Basis(Vector3.UP, yaw + rng.randf_range(-0.3, 0.3)), Vector3(p.x, h, p.y))
+			root.add_child(u)
+	# Palms behind and beside the bar.
+	var palms: Array[Transform3D] = []
+	var white: Array[Color] = []
+	for k in 14:
+		var p := c + Vector2(fwd.x, fwd.z) * rng.randf_range(-22.0, 6.0) 			+ Vector2(right.x, right.z) * rng.randf_range(-45.0, 45.0)
+		if p.distance_to(c) < 11.0:
+			continue
+		var h: float = ground.call(p)
+		if h < 0.6:
+			continue
+		var sc := rng.randf_range(0.9, 1.3)
+		palms.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc, sc)), Vector3(p.x, h - 0.2, p.y)))
+		white.append(Color(1, 1, 1))
+	root.add_child(Scenery.multimesh("Palms", Scenery.palm_mesh(), palms, white))
+	# Boats at anchor in the bay: the famous view from the bar.
+	var moored: Array[Transform3D] = []
+	var cats: Array[Transform3D] = []
+	var mc: Array[Color] = []
+	var cc: Array[Color] = []
+	for k in 40:
+		var p := c + Vector2(fwd.x, fwd.z) * rng.randf_range(70.0, 420.0) 			+ Vector2(right.x, right.z) * rng.randf_range(-380.0, 380.0)
+		if s.lc.class_at(p.x, p.y) != LandCover.SEA or s.lc.shore_distance(p.x, p.y) < 40.0:
+			continue
+		var t := Transform3D(Basis(Vector3.UP, -deg_to_rad(prevailing_wind + rng.randf_range(-20.0, 20.0))), Vector3(p.x, 0.0, p.y))
+		var col: Color = CoastScenery.HULL_COLORS[rng.randi() % CoastScenery.HULL_COLORS.size()]
+		if rng.randf() < 0.4:
+			cats.append(t)
+			cc.append(col)
+		else:
+			moored.append(t)
+			mc.append(col)
+	if not moored.is_empty():
+		root.add_child(Scenery.multimesh("Boats", CoastScenery.boat_mesh("moored"), moored, mc))
+	if not cats.is_empty():
+		root.add_child(Scenery.multimesh("Catamarans", CoastScenery.boat_mesh("catamaran"), cats, cc))
+	print("Landmark: %s (ground %.1f m, %d boats)" % [title, h0, moored.size() + cats.size()])
 
 
 func _near_road(lc: LandCover, x: float, z: float, r: float) -> bool:
@@ -1028,6 +1193,7 @@ func _sampler(x0: float, z0: float, x1: float, z1: float, fine: bool) -> Sampler
 	s.lakes = _lake_rects
 	s.lc = land_cover
 	s.sea = sea
+	s.keepout = _keepout
 	return s
 
 
@@ -1071,6 +1237,7 @@ class Sampler:
 	var lakes := []
 	var lc: LandCover
 	var sea := false
+	var keepout := []
 	var macro := FastNoiseLite.new()
 	var forest := FastNoiseLite.new()
 
@@ -1088,10 +1255,13 @@ class Sampler:
 			d = minf(d, ap.distance(x, z, margin_x, margin_z))
 		return d
 
-	## Approach and departure paths: no trees or houses here.
+	## Approach and departure paths, and landmarks: no trees or houses here.
 	func in_corridor(x: float, z: float) -> bool:
 		for ap in airports:
 			if ap.in_corridor(x, z):
+				return true
+		for k in keepout:
+			if Vector2(x, z).distance_to(k[0]) < k[1]:
 				return true
 		return false
 

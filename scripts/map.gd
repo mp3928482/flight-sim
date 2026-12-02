@@ -27,7 +27,7 @@ var _detail_center := Vector2(INF, INF)
 var _detail_building := false
 var _track := PackedVector2Array()
 var _track_timer := 0.0
-var _zoom_timer := 0.0
+var _stick_zoom_armed := true
 var _roads := {}  # style index -> PackedVector2Array of segment pairs (local metres)
 var _roads_built := false
 var _font: Font
@@ -84,14 +84,16 @@ func _process(delta: float) -> void:
 	if Input.is_action_just_pressed("map_zoom"):
 		# Each press zooms out a step; past the widest view it starts again from the closest.
 		_zoom = (_zoom + 1) % ZOOMS.size()
-	_zoom_timer -= delta
-	if _zoom_timer <= 0.0:
-		if Input.is_action_pressed("map_zoom_in"):
-			_zoom = maxi(_zoom - 1, 0)
-			_zoom_timer = 0.35
-		elif Input.is_action_pressed("map_zoom_out"):
-			_zoom = mini(_zoom + 1, ZOOMS.size() - 1)
-			_zoom_timer = 0.35
+	# Right stick: one step per deliberate push straight up or down. The same stick is the
+	# rudder, so sideways or half-way pushes (and holding it there) must not zoom; it has
+	# to come back to the middle before the next step.
+	var sy := Input.get_axis("map_zoom_in", "map_zoom_out")  # + = down = zoom out
+	var sx := absf(Input.get_axis("yaw_left", "yaw_right"))
+	if _stick_zoom_armed and absf(sy) > 0.85 and sx < absf(sy) * 0.4:
+		_zoom = clampi(_zoom + (1 if sy > 0.0 else -1), 0, ZOOMS.size() - 1)
+		_stick_zoom_armed = false
+	elif absf(sy) < 0.3:
+		_stick_zoom_armed = true
 	var side := minf(size.x, size.y) - 110.0
 	_view.position = (size - Vector2(side, side)) * 0.5 + Vector2(0, 10)
 	_view.size = Vector2(side, side)
