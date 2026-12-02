@@ -7,6 +7,8 @@ render_mode diffuse_burley, specular_schlick_ggx;
 //  - mud at the water's edge, mown grass around the airfield
 // Vertex COLOR carries masks: r = farmland, g = shore, b = airfield lawn,
 // a = 1 - forest canopy (so a plain white vertex colour means "no forest").
+// With use_cover, CUSTOM0 carries land cover from OpenStreetMap: r = town, g = river or
+// pond water, b = rock or scree, a = glacier.
 
 uniform sampler2D detail : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D detail_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -14,13 +16,16 @@ uniform sampler2D macro : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float water_level = -1.5;
 uniform float rock_height = 360.0;   // bare rock takes over above this
 uniform float snow_height = 560.0;   // snow line
+uniform bool use_cover = false;
 
 varying vec3 wpos;
 varying vec3 wnrm;
+varying vec4 cover;
 
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	wnrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	cover = use_cover ? CUSTOM0 : vec4(0.0);
 }
 
 float hash(vec2 p) {
@@ -67,6 +72,22 @@ vec4 fields(vec2 p) {
 	return vec4(c, hedge);
 }
 
+// Towns from the air: roofs, gardens and paving on a loose plot grid.
+vec3 town(vec2 p, float dist) {
+	float plot = 15.0;
+	vec2 c = floor(p / plot);
+	vec2 f = fract(p / plot);
+	float r = hash(c);
+	float built = step(hash(c + 3.1), 0.55) * step(0.18, f.x) * step(f.x, 0.82) * step(0.18, f.y) * step(f.y, 0.82);
+	vec3 roof = r < 0.5 ? vec3(0.47, 0.22, 0.15) : (r < 0.8 ? vec3(0.33, 0.33, 0.35) : vec3(0.42, 0.33, 0.25));
+	vec3 yard = mix(vec3(0.26, 0.36, 0.16), vec3(0.47, 0.46, 0.42), step(0.6, hash(c + 7.7)));
+	// Close in, the 3D houses take over from painted roofs.
+	vec3 col = mix(yard, roof, built * smoothstep(1200.0, 3000.0, dist));
+	// Average out before the plots shimmer.
+	float fw = length(fwidth(p)) / plot;
+	return mix(col, vec3(0.4, 0.37, 0.31), clamp(fw * 1.5 - 0.2, 0.0, 1.0));
+}
+
 void fragment() {
 	vec2 p = wpos.xz;
 	float d_fine = texture(detail, p / 31.0).r;
@@ -101,6 +122,9 @@ void fragment() {
 	vec3 forest = mix(vec3(0.09, 0.17, 0.08), vec3(0.16, 0.25, 0.11), d_mid) * (0.75 + 0.5 * d_fine);
 	col = mix(col, forest, canopy * 0.9);
 
+	// Towns.
+	col = mix(col, town(p, length(VERTEX)) * (0.9 + 0.2 * d_fine), cover.r);
+
 	// Rock: triplanar so cliffs are not smeared.
 	vec3 bw = pow(abs(wnrm), vec3(4.0));
 	bw /= (bw.x + bw.y + bw.z);
@@ -110,16 +134,27 @@ void fragment() {
 	vec3 rock = mix(vec3(0.33, 0.31, 0.29), vec3(0.56, 0.53, 0.48), r_tex) * (0.9 + 0.2 * d_mid);
 	float rock_amt = smoothstep(0.84, 0.70, wnrm.y + (d_mid - 0.5) * 0.15);
 	rock_amt = max(rock_amt, smoothstep(rock_height, rock_height + 120.0, wpos.y + (d_mid - 0.5) * 120.0) * 0.85);
+	rock_amt = max(rock_amt, cover.b * (0.75 + 0.25 * d_fine));
 	col = mix(col, rock, rock_amt);
+
+	// Glaciers: blue-white ice, crevassed, dirtier at the edges.
+	float crevasse = smoothstep(0.62, 0.7, texture(detail, vec2(wpos.x / 9.0, wpos.z / 45.0)).r);
+	vec3 ice = mix(vec3(0.82, 0.88, 0.94), vec3(0.6, 0.68, 0.76), crevasse) * (0.92 + 0.12 * d_mid);
+	ice = mix(vec3(0.55, 0.53, 0.5), ice, smoothstep(0.3, 0.8, cover.a));
+	col = mix(col, ice, cover.a);
 
 	// Snow on the peaks, only where it can settle.
 	float snow = smoothstep(snow_height, snow_height + 80.0, wpos.y + (d_mid - 0.5) * 160.0)
 		* smoothstep(0.5, 0.7, wnrm.y + (d_fine - 0.5) * 0.2);
 	col = mix(col, vec3(0.92, 0.93, 0.96), snow);
 
+	// Rivers and ponds (the big lakes have their own water surface).
+	vec3 river = vec3(0.07, 0.19, 0.2) * (0.9 + 0.2 * d_fine);
+	col = mix(col, river, cover.g);
+
 	ALBEDO = pow(col * d_near, vec3(2.2));
-	ROUGHNESS = mix(0.95, 0.5, snow);
+	ROUGHNESS = mix(mix(0.95, 0.5, max(snow, cover.a * 0.6)), 0.12, cover.g);
 	SPECULAR = 0.3;
 	NORMAL_MAP = texture(detail_normal, p / 23.0).rgb;
-	NORMAL_MAP_DEPTH = mix(0.9, 0.0, smoothstep(80.0, 700.0, length(VERTEX))) * (1.0 - 0.5 * COLOR.r);
+	NORMAL_MAP_DEPTH = mix(0.9, 0.0, smoothstep(80.0, 700.0, length(VERTEX))) * (1.0 - 0.5 * COLOR.r) * (1.0 - cover.g);
 }

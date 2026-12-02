@@ -1,7 +1,8 @@
 extends Node3D
 ## Streams real-world terrain around the aircraft. The default is the Bernese Oberland
-## around Interlaken, with Lakes Thun and Brienz, Eiger, Mönch and Jungfrau to the south,
-## and the airfield on the old Interlaken military field (LSMI, runway 06/24).
+## around Interlaken, with Lakes Thun and Brienz, Eiger, Mönch and Jungfrau to the south.
+## The home field is the old Interlaken military field (LSMI, runway 06/24); Meiringen
+## (LSMM, runway 10/28) is 18 km up Lake Brienz.
 ##
 ## How it works:
 ##  - Elevation comes from Dem (public AWS terrain tiles, cached on disk).
@@ -10,8 +11,11 @@ extends Node3D
 ##    when better data arrives. All meshing runs on worker threads.
 ##  - Collision is a 2 km heightmap patch that follows the aircraft, plus a fixed slab
 ##    under the airfield so the runway is always solid.
-##  - Trees and houses are scattered in 1 km cells near the aircraft. Further out,
-##    forests are painted into the ground shader.
+##  - Land cover (forests, fields, towns, rivers, rock, glaciers), roads and railways come
+##    from OpenStreetMap, baked into data/osm/ by tools/osm_bake.py (see LandCover).
+##    Outside that area, land cover falls back to a procedural guess.
+##  - Trees, houses and road surfaces are built in 1 km cells near the aircraft. Further
+##    out, forests and towns are painted into the ground shader.
 ##  - Floating origin: when the aircraft gets 2 km from the origin, the whole world
 ##    shifts back, so 32-bit float precision never becomes a problem.
 ## World (Godot) position = absolute position − origin_offset. Heights are never shifted,
@@ -20,10 +24,12 @@ extends Node3D
 @export_group("Location")
 @export var origin_lat := 46.6766
 @export var origin_lon := 7.8791
-@export var field_elevation := 571.0
-@export var runway_heading := 58.0  # true heading, from the +Z (take-off) end
-@export var runway_length := 1200.0
-@export var runway_width := 30.0
+## Airports: [name, ICAO, latitude, longitude, elevation m, runway true heading (from the
+## +Z end), runway length m, runway width m]. The first is home: where you start.
+@export var airport_list: Array = [
+	["Interlaken", "LSMI", 46.6766, 7.8791, 571.0, 58.0, 1200.0, 30.0],
+	["Meiringen", "LSMM", 46.74234, 8.10891, 577.0, 96.6, 2000.0, 40.0],
+]
 ## Lakes, carved flat at their surface: [level m, lat min, lat max, lon min, lon max].
 @export var lakes: Array = [
 	[557.8, 46.635, 46.765, 7.58, 7.872],   # Thunersee
@@ -37,7 +43,7 @@ extends Node3D
 ## A chunk splits while the camera is closer than its size × this.
 @export var lod_factor := 3.0
 @export var chunk_cells := 48
-@export var max_tasks := 6
+@export var max_tasks := 8
 @export var scenery_radius := 4000.0
 @export var scenery_cell := 1024.0
 @export var tree_attempts_per_cell := 1600
@@ -53,6 +59,8 @@ extends Node3D
 
 var origin_offset := Vector3.ZERO
 var dem: Dem
+var land_cover := LandCover.new()
+var field_elevation := 0.0  # home airport
 
 var _aircraft: Aircraft
 var _camera: Camera3D
@@ -63,9 +71,9 @@ var _building := {}     # key -> true while a task is running
 var _scenery := {}      # Vector2i -> Node3D (or null while building)
 var _tasks := 0
 var _lake_rects := []   # [level, Rect2]
-var _airfield: Airfield
-var _runway_spawn_abs: Transform3D
+var _airports: Array[Airport] = []
 var _air_spawn_abs: Transform3D
+var _road_material: ShaderMaterial
 var _collision: CollisionShape3D
 var _collision_center := Vector2(INF, INF)
 var _collision_complete := false
@@ -85,6 +93,7 @@ func is_settled() -> bool:
 
 
 func _ready() -> void:
+	add_to_group("world")
 	_aircraft = get_node(aircraft_path)
 	_camera = get_node(camera_path)
 	_start_ms = Time.get_ticks_msec()
@@ -94,6 +103,12 @@ func _ready() -> void:
 	add_child(dem)
 	dem.setup(origin_lat, origin_lon)
 	dem.tile_loaded.connect(_on_tile_loaded)
+	var t0 := Time.get_ticks_msec()
+	if land_cover.load_data(origin_lat, origin_lon):
+		print("OpenStreetMap land cover: %d x %d px, %d roads and railways (%d ms)" % [
+			land_cover.w, land_cover.h, land_cover.lines.size(), Time.get_ticks_msec() - t0])
+	else:
+		print("No baked OpenStreetMap data in %s; using procedural land cover" % LandCover.DIR)
 	for lake in lakes:
 		var a := dem.latlon_to_local(lake[2], lake[3])  # north-west corner (lat max → smaller z)
 		var b := dem.latlon_to_local(lake[1], lake[4])
@@ -107,11 +122,15 @@ func _ready() -> void:
 	_material.set_shader_parameter("water_level", 560.0)
 	_material.set_shader_parameter("rock_height", rock_height)
 	_material.set_shader_parameter("snow_height", snow_height)
+	_material.set_shader_parameter("use_cover", true)
+	_road_material = ShaderMaterial.new()
+	_road_material.shader = preload("res://shaders/road.gdshader")
+	_road_material.set_shader_parameter("grain", Scenery.noise_texture(0.05, 3, false))
 
 	_chunk_root = Node3D.new()
 	_chunk_root.name = "Chunks"
 	add_child(_chunk_root)
-	_build_airfield()
+	_build_airports()
 	_build_water()
 	_build_collision_body()
 
@@ -134,35 +153,64 @@ func _ready() -> void:
 
 # ---------------------------------------------------------------- airfield, water, spawns
 
-func _build_airfield() -> void:
-	_airfield = Airfield.new()
-	_airfield.name = "Airfield"
-	_airfield.runway_length = runway_length
-	_airfield.runway_width = runway_width
-	_airfield.heading_deg = runway_heading
-	_airfield.noise_seed = noise_seed
-	_airfield.position = Vector3(0, field_elevation, 0)
-	_airfield.rotation.y = -deg_to_rad(runway_heading)
-	add_child(_airfield)
-	# A solid slab under the whole field, so the runway never depends on streamed collision.
-	var body := StaticBody3D.new()
-	var cs := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = Vector3(300, 20, runway_length + 600.0)
-	cs.shape = box
-	cs.position = Vector3(0, -10, 0)
-	body.add_child(cs)
-	_airfield.add_child(body)
+func _build_airports() -> void:
+	for spec in airport_list:
+		var ap := Airport.new()
+		ap.name = spec[0]
+		ap.icao = spec[1]
+		ap.center = dem.latlon_to_local(spec[2], spec[3])
+		ap.elevation = spec[4]
+		ap.heading = spec[5]
+		ap.length = spec[6]
+		ap.width = spec[7]
+		ap.cos_h = cos(deg_to_rad(ap.heading))
+		ap.sin_h = sin(deg_to_rad(ap.heading))
+		_airports.append(ap)
 
-	var t := _airfield.transform
-	_runway_spawn_abs = t * Transform3D(Basis.IDENTITY, Vector3(0, 1.2, runway_length * 0.5 - 40.0))
-	# Air start: 600 m above the field, heading up the runway towards Lake Brienz.
-	_air_spawn_abs = t * Transform3D(Basis.IDENTITY, Vector3(0, 600, 400))
+		var field := Airfield.new()
+		field.name = ap.name.validate_node_name()
+		field.runway_length = ap.length
+		field.runway_width = ap.width
+		field.heading_deg = ap.heading
+		field.noise_seed = noise_seed + _airports.size()
+		field.position = Vector3(ap.center.x, ap.elevation, ap.center.y)
+		field.rotation.y = -deg_to_rad(ap.heading)
+		add_child(field)
+		ap.transform = field.transform
+		# A solid slab under the whole field, so the runway never depends on streamed collision.
+		var body := StaticBody3D.new()
+		var cs := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = Vector3(300, 20, ap.length + 600.0)
+		cs.shape = box
+		cs.position = Vector3(0, -10, 0)
+		body.add_child(cs)
+		field.add_child(body)
+	field_elevation = _airports[0].elevation
+	# Air start: 600 m above home, heading up the runway towards Lake Brienz.
+	_air_spawn_abs = _airports[0].transform * Transform3D(Basis.IDENTITY, Vector3(0, 600, 400))
+
+
+## Airports for the map and the autopilot. pos is in local metres (add origin_offset to
+## a world position to compare).
+func airports() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for ap in _airports:
+		out.append({name = ap.name, icao = ap.icao, pos = ap.center, elevation = ap.elevation,
+			heading = ap.heading, length = ap.length, width = ap.width})
+	return out
 
 
 func _update_spawns() -> void:
+	# R puts you on the runway of the nearest airport.
+	var p := _aircraft.global_position + origin_offset
+	var best: Airport = _airports[0]
+	for ap in _airports:
+		if Vector2(p.x, p.z).distance_to(ap.center) < Vector2(p.x, p.z).distance_to(best.center):
+			best = ap
+	var runway := best.transform * Transform3D(Basis.IDENTITY, Vector3(0, 1.2, best.length * 0.5 - 40.0))
 	var shift := Transform3D(Basis.IDENTITY, -origin_offset)
-	_aircraft.runway_spawn = shift * _runway_spawn_abs
+	_aircraft.runway_spawn = shift * runway
 	_aircraft.air_spawn = shift * _air_spawn_abs
 
 
@@ -214,10 +262,11 @@ func _process(delta: float) -> void:
 		_check_ready(delta)
 	_timer -= delta
 	if _timer <= 0.0:
-		_timer = 0.2
+		_timer = 0.1
 		_prune_tasks()
+		_update_spawns()
+		_update_scenery()  # first, so nearby trees and houses aren't stuck behind distant terrain
 		_update_chunks()
-		_update_scenery()
 		_update_collision()
 
 
@@ -347,7 +396,8 @@ func _chunk_done(key: String, x0: float, z0: float, size: float, arrays: Array, 
 	_tasks -= 1
 	_building.erase(key)
 	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {},
+		Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
 	mesh.surface_set_material(0, _material)
 	var mi: MeshInstance3D
 	if _chunks.has(key):
@@ -374,6 +424,7 @@ func _chunk_arrays(x0: float, z0: float, size: float, s: Sampler) -> Array:
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var colors := PackedColorArray()
+	var cover := PackedByteArray()
 	var tangents := PackedFloat32Array()
 	for j in n:
 		for i in n:
@@ -382,7 +433,10 @@ func _chunk_arrays(x0: float, z0: float, size: float, s: Sampler) -> Array:
 			var nrm := Vector3(hs[k - 1] - hs[k + 1], 2.0 * step, hs[k - m] - hs[k + m]).normalized()
 			verts.append(Vector3(i * step, h, j * step))
 			normals.append(nrm)
-			colors.append(s.masks(x0 + i * step, z0 + j * step, h, nrm))
+			var both := s.surface(x0 + i * step, z0 + j * step, h, nrm, step)
+			colors.append(both[0])
+			var c: Color = both[1]
+			cover.append_array(PackedByteArray([c.r8, c.g8, c.b8, c.a8]))
 			var t := (Vector3.RIGHT - nrm * nrm.x).normalized()
 			tangents.append_array(PackedFloat32Array([t.x, t.y, t.z, 1.0]))
 
@@ -411,6 +465,7 @@ func _chunk_arrays(x0: float, z0: float, size: float, s: Sampler) -> Array:
 			verts.append(verts[v] - Vector3(0, depth, 0))
 			normals.append(normals[v])
 			colors.append(colors[v])
+			cover.append_array(cover.slice(v * 4, v * 4 + 4))
 			tangents.append_array(PackedFloat32Array([tangents[v * 4], tangents[v * 4 + 1], tangents[v * 4 + 2], 1.0]))
 		for t in seq.size() - 1:
 			_tri(idx, verts, seq[t], base + t, seq[t + 1], outward)
@@ -422,6 +477,7 @@ func _chunk_arrays(x0: float, z0: float, size: float, s: Sampler) -> Array:
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_TANGENT] = tangents
 	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_CUSTOM0] = cover
 	arrays[Mesh.ARRAY_INDEX] = idx
 	return arrays
 
@@ -498,18 +554,26 @@ func _update_scenery() -> void:
 	var ci := floori(cam.x / scenery_cell)
 	var cj := floori(cam.z / scenery_cell)
 	var reach := ceili(scenery_radius / scenery_cell)
+	var wanted := []
 	for j in range(cj - reach, cj + reach + 1):
 		for i in range(ci - reach, ci + reach + 1):
 			var cell := Vector2i(i, j)
-			var x0 := i * scenery_cell
-			var z0 := j * scenery_cell
-			var d := _rect_distance(cam, x0, z0, scenery_cell)
-			if d > scenery_radius or _scenery.has(cell) or _tasks >= max_tasks:
-				continue
-			dem.request_rect(dem.fine_zoom, x0, z0, x0 + scenery_cell, z0 + scenery_cell)
-			if not dem.rect_ready(dem.fine_zoom, x0, z0, x0 + scenery_cell, z0 + scenery_cell):
-				continue
-			_start_scenery(cell, x0, z0)
+			var d := _rect_distance(cam, i * scenery_cell, j * scenery_cell, scenery_cell)
+			if d <= scenery_radius and not _scenery.has(cell):
+				wanted.append([d, cell])
+	wanted.sort_custom(func(a, b) -> bool: return a[0] < b[0])
+	var started := 0
+	for w in wanted:
+		if started >= 2 or _tasks >= max_tasks:
+			break
+		var cell: Vector2i = w[1]
+		var x0 := cell.x * scenery_cell
+		var z0 := cell.y * scenery_cell
+		dem.request_rect(dem.fine_zoom, x0, z0, x0 + scenery_cell, z0 + scenery_cell)
+		if not dem.rect_ready(dem.fine_zoom, x0, z0, x0 + scenery_cell, z0 + scenery_cell):
+			continue
+		_start_scenery(cell, x0, z0)
+		started += 1
 	# Drop cells that are well out of range.
 	for cell in _scenery.keys():
 		var x0: float = cell.x * scenery_cell
@@ -522,12 +586,14 @@ func _update_scenery() -> void:
 func _start_scenery(cell: Vector2i, x0: float, z0: float) -> void:
 	_scenery[cell] = null
 	_tasks += 1
-	var sampler := _sampler(x0 - 16, z0 - 16, x0 + scenery_cell + 16, z0 + scenery_cell + 16, true)
+	# A wide margin, so bridges can look up the ground at both ends.
+	var sampler := _sampler(x0 - 400, z0 - 400, x0 + scenery_cell + 400, z0 + scenery_cell + 400, true)
 	var attempts := tree_attempts_per_cell
 	var size := scenery_cell
 	var seed := hash(cell) ^ noise_seed
 	_task_ids.append(WorkerThreadPool.add_task(func() -> void:
 		var data := _scenery_data(x0, z0, size, attempts, seed, sampler)
+		data.roads = _road_arrays(x0, z0, size, sampler)
 		_scenery_done.call_deferred(cell, x0, z0, data)))
 
 
@@ -543,25 +609,40 @@ func _scenery_done(cell: Vector2i, x0: float, z0: float, data: Dictionary) -> vo
 		["houses_red", Scenery.house_mesh(Color(0.55, 0.2, 0.13), Vector3(8, 5, 11))],
 		["houses_grey", Scenery.house_mesh(Color(0.3, 0.31, 0.33), Vector3(8, 5, 11))],
 		["barns", Scenery.house_mesh(Color(0.35, 0.36, 0.37), Vector3(12, 6, 20))],
+		["sheds", Scenery.house_mesh(Color(0.5, 0.51, 0.52), Vector3(30, 8, 45))],
 	]
 	for spec in specs:
 		var xf: Array[Transform3D] = data[spec[0]][0]
 		var cols: Array[Color] = data[spec[0]][1]
 		if not xf.is_empty():
 			root.add_child(Scenery.multimesh(spec[0], spec[1], xf, cols))
+	var roads: Array = data.roads
+	if not roads.is_empty():
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, roads)
+		mesh.surface_set_material(0, _road_material)
+		var mi := MeshInstance3D.new()
+		mi.name = "Roads"
+		mi.mesh = mesh
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(mi)
 	add_child(root)
 	_scenery[cell] = root
 
 
-## Scatters trees, farmsteads and villages over one cell. Runs on a worker thread.
+## Scatters trees, houses and farms over one cell. Runs on a worker thread.
+## With OpenStreetMap data they follow the real forests, towns and farmyards;
+## without it, villages and farmsteads are made up.
 func _scenery_data(x0: float, z0: float, size: float, attempts: int, seed: int, s: Sampler) -> Dictionary:
 	var out := {}
-	for k in ["conifers", "broadleaf", "houses_red", "houses_grey", "barns"]:
+	for k in ["conifers", "broadleaf", "houses_red", "houses_grey", "barns", "sheds"]:
 		var xf: Array[Transform3D] = []
 		var cols: Array[Color] = []
 		out[k] = [xf, cols]
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
+	var lc := s.lc
+	var osm := lc.covers(x0 + size * 0.5, z0 + size * 0.5)
 
 	var place := func(kind: String, x: float, z: float, yaw: float, scale: Vector3, col: Color) -> void:
 		var h := s.height(x, z)
@@ -576,7 +657,14 @@ func _scenery_data(x0: float, z0: float, size: float, attempts: int, seed: int, 
 			continue
 		var h := s.height(x, z)
 		var nrm := s.normal(x, z)
-		var forest := 1.0 - s.masks(x, z, h, nrm).a
+		var forest := 1.0 - s.masks(x, z, h, nrm, 0.0).a
+		if osm:
+			var v := lc.value_at(x, z)
+			if v >= LandCover.ROAD_BIT:
+				continue
+			# Lone trees in meadows and gardens.
+			if v in [LandCover.NONE, LandCover.MEADOW, LandCover.RESIDENTIAL, LandCover.FARMYARD]:
+				forest = maxf(forest, 0.04 * smoothstep(1900.0, 1600.0, h))
 		if rng.randf() > forest * 0.95 or nrm.y < 0.6:
 			continue
 		var sc := rng.randf_range(0.7, 1.4)
@@ -592,26 +680,53 @@ func _scenery_data(x0: float, z0: float, size: float, attempts: int, seed: int, 
 	var house := func(x: float, z: float, yaw: float) -> void:
 		var kind := "houses_red" if rng.randf() < 0.5 else "houses_grey"
 		place.call(kind, x, z, yaw, Vector3.ONE, tints[rng.randi() % tints.size()])
+	var farmstead := func(x: float, z: float, yaw: float) -> void:
+		house.call(x, z, yaw)
+		var side := Vector3(cos(yaw), 0, -sin(yaw)) * 18.0
+		place.call("barns", x + side.x, z + side.z, yaw + PI / 2.0, Vector3.ONE,
+			Color(0.62, 0.2, 0.14) if rng.randf() < 0.5 else Color(0.55, 0.55, 0.52))
+
+	if osm:
+		# Houses on a jittered grid through residential areas, lined up with the nearest
+		# road; sheds on industrial land; a farmhouse and barn on each farmyard.
+		var step := 24.0
+		var cells := int(size / step)
+		for gj in cells:
+			for gi in cells:
+				var x := x0 + (gi + 0.5) * step + rng.randf_range(-5.0, 5.0)
+				var z := z0 + (gj + 0.5) * step + rng.randf_range(-5.0, 5.0)
+				var c := lc.class_at(x, z)
+				if c != LandCover.RESIDENTIAL and c != LandCover.INDUSTRIAL and c != LandCover.FARMYARD:
+					continue
+				if s.in_corridor(x, z) or _near_road(lc, x, z, 8.0 if c != LandCover.INDUSTRIAL else 26.0) \
+						or s.normal(x, z).y < 0.85:
+					continue
+				var dir := lc.road_direction(x, z)
+				var yaw := rng.randf() * TAU if is_nan(dir) else PI / 2.0 - dir + (PI / 2.0 if rng.randf() < 0.3 else 0.0)
+				if c == LandCover.RESIDENTIAL and rng.randf() < 0.7:
+					house.call(x, z, yaw + rng.randf_range(-0.06, 0.06))
+				elif c == LandCover.INDUSTRIAL and gi % 2 == 0 and gj % 2 == 0 and rng.randf() < 0.6:
+					var sc := rng.randf_range(0.6, 1.1)
+					place.call("sheds", x, z, yaw, Vector3(sc, rng.randf_range(0.8, 1.3), sc), tints[rng.randi() % tints.size()])
+				elif c == LandCover.FARMYARD and rng.randf() < 0.12:
+					farmstead.call(x, z, yaw)
+		return out
 
 	# Farmsteads on open farmland.
 	for a in 24:
 		var x := x0 + rng.randf() * size
 		var z := z0 + rng.randf() * size
 		var h := s.height(x, z)
-		if s.in_corridor(x, z) or s.masks(x, z, h, s.normal(x, z)).r < 0.85 or rng.randf() > 0.35:
+		if s.in_corridor(x, z) or s.masks(x, z, h, s.normal(x, z), 0.0).r < 0.85 or rng.randf() > 0.35:
 			continue
-		var yaw := rng.randf() * TAU
-		house.call(x, z, yaw)
-		var side := Vector3(cos(yaw), 0, -sin(yaw)) * 18.0
-		place.call("barns", x + side.x, z + side.z, yaw + PI / 2.0, Vector3.ONE,
-			Color(0.62, 0.2, 0.14) if rng.randf() < 0.5 else Color(0.55, 0.55, 0.52))
+		farmstead.call(x, z, rng.randf() * TAU)
 
 	# A village where the valley floor is wide and flat.
 	var cx := x0 + size * 0.5 + rng.randf_range(-200.0, 200.0)
 	var cz := z0 + size * 0.5 + rng.randf_range(-200.0, 200.0)
 	var ch := s.height(cx, cz)
 	var village := s.macro.get_noise_2d(cx * 3.0, cz * 3.0) > 0.0 and ch < 1300.0 \
-		and s.normal(cx, cz).y > 0.97 and not s.in_corridor(cx, cz) and s.masks(cx, cz, ch, Vector3.UP).g < 0.1
+		and s.normal(cx, cz).y > 0.97 and not s.in_corridor(cx, cz) and s.masks(cx, cz, ch, Vector3.UP, 0.0).g < 0.1
 	if village:
 		var yaw := rng.randf() * TAU
 		var along := Vector3(sin(yaw), 0, cos(yaw))
@@ -626,10 +741,165 @@ func _scenery_data(x0: float, z0: float, size: float, attempts: int, seed: int, 
 					if s.in_corridor(p.x, p.z) or s.normal(p.x, p.z).y < 0.95:
 						continue
 					var ph := s.height(p.x, p.z)
-					if s.masks(p.x, p.z, ph, Vector3.UP).g > 0.1:
+					if s.masks(p.x, p.z, ph, Vector3.UP, 0.0).g > 0.1:
 						continue  # not in the lake
 					house.call(p.x, p.z, atan2(street[1].x, street[1].z) + (0.0 if side < 0.0 else PI))
 	return out
+
+
+func _near_road(lc: LandCover, x: float, z: float, r: float) -> bool:
+	for o in [Vector2.ZERO, Vector2(r, 0), Vector2(-r, 0), Vector2(0, r), Vector2(0, -r)]:
+		if lc.road_at(x + o.x, z + o.y):
+			return true
+	return false
+
+
+## Road and railway surfaces over one cell: strips draped on the ground (bridges run
+## straight between their ends). Runs on a worker thread. Returns mesh arrays, or [].
+func _road_arrays(x0: float, z0: float, size: float, s: Sampler) -> Array:
+	var lc := s.lc
+	if not lc.loaded:
+		return []
+	var ids := {}
+	for cj in range(floori(z0 / LandCover.CELL), floori((z0 + size - 0.01) / LandCover.CELL) + 1):
+		for ci in range(floori(x0 / LandCover.CELL), floori((x0 + size - 0.01) / LandCover.CELL) + 1):
+			for id in lc.lines_in_cell(Vector2i(ci, cj)):
+				ids[id] = true
+	if ids.is_empty():
+		return []
+	var rect := Rect2(x0, z0, size, size)
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var colors := PackedColorArray()
+	var uvs := PackedVector2Array()
+	var idx := PackedInt32Array()
+	for id in ids:
+		var pts: PackedVector2Array = lc.lines[id]
+		var kind: int = lc.line_kind[id]
+		var hw: float = LandCover.LINE_WIDTH[kind] * 0.5
+		var bridge: bool = lc.line_bridge[id] == 1
+		var n := pts.size()
+		# Major roads sit on top where they cross minor ones.
+		var lift := 0.15 + (7 - kind) * 0.03 if kind != LandCover.LINK else 0.25
+		var col := Color((kind + 0.5) / 8.0, hw / 16.0, 1.0 if bridge else 0.0)
+		var total := 0.0
+		var h_start := 0.0
+		var h_end := 0.0
+		if bridge:
+			for k in n - 1:
+				total += pts[k].distance_to(pts[k + 1])
+			h_start = s.height(pts[0].x, pts[0].y)
+			h_end = s.height(pts[n - 1].x, pts[n - 1].y)
+		var dist := 0.0
+		for k in n - 1:
+			var a := pts[k]
+			var b := pts[k + 1]
+			var seg := a.distance_to(b)
+			if rect.has_point((a + b) * 0.5):
+				var base := verts.size()
+				for e in 2:
+					var i := k + e
+					var d := (pts[mini(i + 1, n - 1)] - pts[maxi(i - 1, 0)]).normalized()
+					var side := Vector2(-d.y, d.x) * hw
+					var along := dist + seg * e
+					for sgn in [-1.0, 1.0]:
+						var q: Vector2 = pts[i] + side * sgn
+						var y := lerpf(h_start, h_end, along / maxf(total, 1.0)) + 0.6 if bridge \
+							else s.height(q.x, q.y) + lift
+						verts.append(Vector3(q.x - x0, y, q.y - z0))
+						normals.append(Vector3.UP)
+						colors.append(col)
+						uvs.append(Vector2(0.5 + sgn * 0.5, along))
+				idx.append_array(PackedInt32Array([base, base + 2, base + 1, base + 1, base + 2, base + 3]))
+			dist += seg
+	if verts.is_empty():
+		return []
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = idx
+	return arrays
+
+
+# ---------------------------------------------------------------- queries
+
+var _probe: Sampler
+var _probe_center := Vector2(INF, INF)
+
+## Ground height (m above sea level) at local metres, from whatever data is loaded.
+## For the terrain warning; uses a snapshot refreshed as the aircraft moves.
+func terrain_height(x: float, z: float) -> float:
+	var p := Vector2(x, z)
+	if _probe == null or p.distance_to(_probe_center) > 4000.0:
+		_probe_center = p
+		_probe = _sampler(x - 9000.0, z - 9000.0, x + 9000.0, z + 9000.0, false)
+	return _probe.height(x, z)
+
+
+# ---------------------------------------------------------------- map
+
+## Renders a shaded relief map with land cover, `px` pixels square, centred on `center`
+## (local metres) and `size_m` across. Runs on a worker; calls done(image, center, size_m).
+func request_map(center: Vector2, size_m: float, px: int, done: Callable, fine := false) -> void:
+	var half := size_m * 0.5
+	var sampler := _sampler(center.x - half, center.y - half, center.x + half, center.y + half, fine)
+	var lakes := _lake_rects
+	_task_ids.append(WorkerThreadPool.add_task(func() -> void:
+		var img := _map_image(center, size_m, px, sampler, lakes)
+		done.call_deferred(img, center, size_m)))
+
+
+func _map_image(center: Vector2, size_m: float, px: int, s: Sampler, lakes: Array) -> Image:
+	var mpp_map := size_m / px
+	var x0 := center.x - size_m * 0.5
+	var z0 := center.y - size_m * 0.5
+	var hs := PackedFloat32Array()
+	hs.resize(px * px)
+	for j in px:
+		for i in px:
+			hs[j * px + i] = s.height(x0 + (i + 0.5) * mpp_map, z0 + (j + 0.5) * mpp_map)
+	var lc := s.lc
+	var data := PackedByteArray()
+	data.resize(px * px * 3)
+	var light := Vector3(-1, 1.6, -1).normalized()  # from the north-west, as on paper maps
+	for j in px:
+		for i in px:
+			var k := j * px + i
+			var h := hs[k]
+			var hx := hs[k + 1] - hs[k - 1] if i > 0 and i < px - 1 else 0.0
+			var hz := hs[k + px] - hs[k - px] if j > 0 and j < px - 1 else 0.0
+			var nrm := Vector3(-hx, 2.0 * mpp_map, -hz).normalized()
+			var shade := clampf(0.55 + 0.75 * (nrm.dot(light) - 0.6), 0.25, 1.25)
+			# Elevation tint: green valleys, tan slopes, grey rock, white peaks.
+			var col := Color(0.72, 0.82, 0.6).lerp(Color(0.84, 0.8, 0.66), smoothstep(800.0, 1600.0, h))
+			col = col.lerp(Color(0.8, 0.78, 0.76), smoothstep(1900.0, 2500.0, h))
+			col = col.lerp(Color(0.97, 0.97, 0.99), smoothstep(2900.0, 3300.0, h))
+			var x := x0 + (i + 0.5) * mpp_map
+			var z := z0 + (j + 0.5) * mpp_map
+			var water := false
+			for lake in lakes:
+				if (lake[1] as Rect2).has_point(Vector2(x, z)) and h < lake[0] + 0.5:
+					water = true
+			var c := lc.class_at(x, z) if lc.loaded else -1
+			match c:
+				LandCover.FOREST: col = Color(0.5, 0.66, 0.44)
+				LandCover.SCRUB: col = col.lerp(Color(0.6, 0.72, 0.5), 0.5)
+				LandCover.RESIDENTIAL, LandCover.FARMYARD: col = Color(0.88, 0.74, 0.68)
+				LandCover.INDUSTRIAL: col = Color(0.8, 0.74, 0.8)
+				LandCover.FARMLAND, LandCover.ORCHARD: col = col.lerp(Color(0.9, 0.88, 0.66), 0.5)
+				LandCover.ROCK: col = Color(0.8, 0.78, 0.75)
+				LandCover.GLACIER: col = Color(0.9, 0.95, 1.0)
+				LandCover.WATER: water = true
+			if water:
+				col = Color(0.55, 0.72, 0.88)
+				shade = 1.0
+			data[k * 3] = clampi(int(col.r * shade * 255.0), 0, 255)
+			data[k * 3 + 1] = clampi(int(col.g * shade * 255.0), 0, 255)
+			data[k * 3 + 2] = clampi(int(col.b * shade * 255.0), 0, 255)
+	return Image.create_from_data(px, px, false, Image.FORMAT_RGB8, data)
 
 
 # ---------------------------------------------------------------- sampling
@@ -637,23 +907,51 @@ func _scenery_data(x0: float, z0: float, size: float, attempts: int, seed: int, 
 func _sampler(x0: float, z0: float, x1: float, z1: float, fine: bool) -> Sampler:
 	var s := Sampler.new(noise_seed)
 	s.view = dem.view(x0, z0, x1, z1, fine)
-	s.field_elevation = field_elevation
-	s.cos_h = cos(deg_to_rad(runway_heading))
-	s.sin_h = sin(deg_to_rad(runway_heading))
-	s.runway_length = runway_length
+	s.airports = _airports
 	s.lakes = _lake_rects
+	s.lc = land_cover
 	return s
 
 
-## Terrain height and ground masks at a point: DEM data plus the airfield and lakes.
-## Each worker task gets its own Sampler, so nothing is shared between threads.
-class Sampler:
-	var view: Dem.View
-	var field_elevation := 0.0
+## One airport's runway, for flattening the ground and keeping the approaches clear.
+class Airport:
+	var name := ""
+	var icao := ""
+	var center := Vector2.ZERO  # local metres
+	var elevation := 0.0
+	var heading := 0.0
+	var length := 1200.0
+	var width := 30.0
 	var cos_h := 1.0
 	var sin_h := 0.0
-	var runway_length := 1200.0
+	var transform := Transform3D.IDENTITY
+
+	## Position in the runway's frame: x across, y along (+ towards the take-off end).
+	func runway_local(x: float, z: float) -> Vector2:
+		var dx := x - center.x
+		var dz := z - center.y
+		return Vector2(dx * cos_h + dz * sin_h, -dx * sin_h + dz * cos_h)
+
+	func distance(x: float, z: float, margin_x: float, margin_z: float) -> float:
+		var l := runway_local(x, z)
+		var dx := maxf(absf(l.x) - margin_x, 0.0)
+		var dz := maxf(absf(l.y) - length * 0.5 - margin_z, 0.0)
+		return sqrt(dx * dx + dz * dz)
+
+	func in_corridor(x: float, z: float) -> bool:
+		var l := runway_local(x, z)
+		return absf(l.x) < 120.0 + maxf(absf(l.y) - length * 0.5, 0.0) * 0.15 \
+			and absf(l.y) < length * 0.5 + 1500.0
+
+
+## Terrain height and ground masks at a point: DEM data, airports, lakes and land cover.
+## Each worker task gets its own Sampler; the airports and land cover it points to are
+## never changed after start-up, so sharing them between threads is safe.
+class Sampler:
+	var view: Dem.View
+	var airports: Array[Airport] = []
 	var lakes := []
+	var lc: LandCover
 	var macro := FastNoiseLite.new()
 	var forest := FastNoiseLite.new()
 
@@ -665,45 +963,62 @@ class Sampler:
 		forest.frequency = 0.0012
 		forest.fractal_octaves = 3
 
-	## Position in the runway's frame: x across, y along (+ towards the take-off end).
-	func runway_local(x: float, z: float) -> Vector2:
-		return Vector2(x * cos_h + z * sin_h, -x * sin_h + z * cos_h)
-
 	func airfield_distance(x: float, z: float, margin_x: float, margin_z: float) -> float:
-		var l := runway_local(x, z)
-		var dx := maxf(absf(l.x) - margin_x, 0.0)
-		var dz := maxf(absf(l.y) - runway_length * 0.5 - margin_z, 0.0)
-		return sqrt(dx * dx + dz * dz)
+		var d := INF
+		for ap in airports:
+			d = minf(d, ap.distance(x, z, margin_x, margin_z))
+		return d
 
 	## Approach and departure paths: no trees or houses here.
 	func in_corridor(x: float, z: float) -> bool:
-		var l := runway_local(x, z)
-		return absf(l.x) < 120.0 + maxf(absf(l.y) - runway_length * 0.5, 0.0) * 0.15 \
-			and absf(l.y) < runway_length * 0.5 + 1500.0
+		for ap in airports:
+			if ap.in_corridor(x, z):
+				return true
+		return false
 
 	func height(x: float, z: float) -> float:
 		var h := view.sample(x, z)
 		if is_nan(h):
-			h = field_elevation
+			h = airports[0].elevation
 		for lake in lakes:
 			var rect: Rect2 = lake[1]
 			if rect.has_point(Vector2(x, z)):
 				var lv: float = lake[0]
 				# The lake surface in the data is flat but noisy; carve a bed under the water.
 				h = lerpf(h, lv - 4.0, smoothstep(lv + 2.5, lv + 0.6, h))
-		return lerpf(field_elevation, h, smoothstep(0.0, 500.0, airfield_distance(x, z, 120.0, 300.0)))
+		for ap in airports:
+			h = lerpf(ap.elevation, h, smoothstep(0.0, 500.0, ap.distance(x, z, 120.0, 300.0)))
+		return h
 
 	func normal(x: float, z: float) -> Vector3:
 		var e := 8.0
 		return Vector3(height(x - e, z) - height(x + e, z), 2.0 * e, height(x, z - e) - height(x, z + e)).normalized()
 
-	## r = farmland, g = shore, b = airfield lawn, a = 1 − forest.
-	func masks(x: float, z: float, h: float, n: Vector3) -> Color:
+	## Both mask sets for a terrain vertex, looking the land cover up only once.
+	func surface(x: float, z: float, h: float, n: Vector3, footprint: float) -> Array[Color]:
+		if not lc.covers(x, z):
+			return [masks(x, z, h, n, footprint), Color(0, 0, 0, 0)]
+		var w := lc.weights(x, z, footprint)
 		var af := airfield_distance(x, z, 60.0, 80.0)
+		return [_masks(x, z, h, n, af, w), Color(w[2] * smoothstep(150.0, 300.0, af), w[3], w[4], w[5])]
+
+	## r = farmland, g = shore, b = airfield lawn, a = 1 − forest.
+	## `footprint` is the vertex spacing: land cover is averaged over it.
+	func masks(x: float, z: float, h: float, n: Vector3, footprint: float) -> Color:
+		var af := airfield_distance(x, z, 60.0, 80.0)
+		var w := lc.weights(x, z, footprint) if lc.covers(x, z) else PackedFloat32Array()
+		return _masks(x, z, h, n, af, w)
+
+	func _masks(x: float, z: float, h: float, n: Vector3, af: float, w: PackedFloat32Array) -> Color:
 		var shore := 0.0
 		for lake in lakes:
 			if (lake[1] as Rect2).has_point(Vector2(x, z)):
 				shore = maxf(shore, smoothstep(lake[0] + 2.0, lake[0] + 0.3, h))
+		var lawn := smoothstep(140.0, 60.0, af)
+		if not w.is_empty():
+			var farm_osm := w[0] * smoothstep(220.0, 380.0, af) * (1.0 - shore)
+			var f_osm := w[1] * (1.0 - shore) * smoothstep(250.0, 400.0, af)
+			return Color(farm_osm, shore, lawn, 1.0 - f_osm)
 		var farm := smoothstep(0.975, 0.992, n.y) * smoothstep(1150.0, 950.0, h) \
 			* smoothstep(-0.25, -0.05, macro.get_noise_2d(x * 2.0 + 900.0, z * 2.0)) \
 			* smoothstep(220.0, 380.0, af) * (1.0 - shore)
@@ -712,5 +1027,4 @@ class Sampler:
 		var flat_forest := smoothstep(0.25, 0.4, fn)
 		var f := maxf(slope_forest, flat_forest) * smoothstep(1950.0, 1750.0, h) \
 			* (1.0 - farm) * (1.0 - shore) * smoothstep(250.0, 400.0, af)
-		var lawn := smoothstep(140.0, 60.0, af)
 		return Color(farm, shore, lawn, 1.0 - f)

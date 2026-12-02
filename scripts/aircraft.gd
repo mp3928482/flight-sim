@@ -165,6 +165,7 @@ var _rig_roll := 0.0  # counter-moments per unit dynamic pressure (N·m/Pa)
 var _rig_yaw := 0.0
 
 @onready var _airframe: Airframe = $Airframe
+var autopilot: Autopilot
 
 
 class Wheel:
@@ -187,6 +188,9 @@ func _ready() -> void:
 	var sound := preload("res://scripts/sound.gd").new()
 	sound.name = "Sound"
 	add_child(sound)
+	autopilot = Autopilot.new()
+	autopilot.name = "Autopilot"
+	add_child(autopilot)
 	_gust.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	_gust.frequency = 1.0
 	_gust.fractal_octaves = 3
@@ -214,10 +218,14 @@ func _build_gear() -> void:
 func _physics_process(delta: float) -> void:
 	if player_controlled:
 		_read_input(delta)
+	if autopilot.engaged:
+		autopilot.fly(delta)
 	if Input.is_action_just_pressed("reset_runway"):
 		_pending_reset = 0
 	elif Input.is_action_just_pressed("reset_air"):
 		_pending_reset = 1
+	if _pending_reset >= 0:
+		autopilot.disengage("Autopilot off")
 	if Input.is_action_just_pressed("weather"):
 		cycle_weather()
 		notice.emit("Weather: %s" % weather_name)
@@ -264,9 +272,14 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 
 func _read_input(delta: float) -> void:
 	var step := control_rate * delta
-	elevator = move_toward(elevator, _expo(Input.get_axis("pitch_down", "pitch_up")) * pitch_authority, step)
-	aileron = move_toward(aileron, _expo(Input.get_axis("roll_left", "roll_right")) * roll_authority, step)
-	rudder = move_toward(rudder, _expo(Input.get_axis("yaw_left", "yaw_right")), step)
+	# A firm push on the stick takes over from the autopilot.
+	if autopilot.engaged and (absf(Input.get_axis("pitch_down", "pitch_up")) > 0.5
+			or absf(Input.get_axis("roll_left", "roll_right")) > 0.5):
+		autopilot.disengage("Autopilot off")
+	if not autopilot.engaged:  # otherwise the autopilot moves the surfaces
+		elevator = move_toward(elevator, _expo(Input.get_axis("pitch_down", "pitch_up")) * pitch_authority, step)
+		aileron = move_toward(aileron, _expo(Input.get_axis("roll_left", "roll_right")) * roll_authority, step)
+		rudder = move_toward(rudder, _expo(Input.get_axis("yaw_left", "yaw_right")), step)
 
 	if throttle_axis >= 0:
 		# Most throttle levers read -1 at full power and +1 at idle.
@@ -274,7 +287,8 @@ func _read_input(delta: float) -> void:
 	else:
 		throttle = clampf(throttle + Input.get_axis("throttle_down", "throttle_up") * 0.5 * delta, 0.0, 1.0)
 
-	trim = clampf(trim + Input.get_axis("trim_down", "trim_up") * 0.25 * delta, -0.5, 0.5)
+	if not autopilot.engaged:  # the trim buttons set the autopilot's altitude instead
+		trim = clampf(trim + Input.get_axis("trim_down", "trim_up") * 0.25 * delta, -0.5, 0.5)
 	brakes = Input.get_action_strength("brakes")
 	if Input.is_action_just_pressed("flaps_down"):
 		flaps = mini(flaps + 1, flap_cl.size() - 1)

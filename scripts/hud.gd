@@ -9,6 +9,12 @@ var _panel: PanelContainer
 var _warning: Label
 var _notice: Label
 var _notice_time := 0.0
+var _ap: Label
+var _help: Label
+var _map: Control
+var _terrain: Label
+var _terrain_timer := 0.0
+var _terrain_alert := false
 
 
 func _ready() -> void:
@@ -49,8 +55,37 @@ func _ready() -> void:
 		_notice.text = text
 		_notice_time = 2.5)
 
+	_terrain = Label.new()
+	_terrain.text = "TERRAIN  PULL UP"
+	_terrain.add_theme_font_size_override("font_size", 34)
+	_terrain.add_theme_color_override("font_color", Color(1, 0.75, 0.1))
+	_terrain.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	_terrain.add_theme_constant_override("outline_size", 6)
+	_terrain.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_terrain.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_terrain.position.y = 95
+	add_child(_terrain)
+
+	# Autopilot and destination, top right, visible in every view.
+	_ap = Label.new()
+	_ap.add_theme_font_size_override("font_size", 18)
+	_ap.add_theme_color_override("font_color", Color(0.6, 1.0, 0.6))
+	_ap.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	_ap.add_theme_constant_override("outline_size", 5)
+	_ap.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_ap.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	_ap.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_ap.position += Vector2(-16, 16)
+	add_child(_ap)
+
+	_map = preload("res://scripts/map.gd").new()
+	_map.name = "Map"
+	_map.aircraft = _aircraft
+	add_child(_map)
+
 	var help := Label.new()
-	help.text = "W/S pitch · A/D roll · Q/E rudder · Shift/Ctrl throttle · [ ] trim · F/G flaps · B brakes · C camera · V weather · X stick feel · M sound · R runway · T air start"
+	_help = help
+	help.text = "W/S pitch · A/D roll · Q/E rudder · Shift/Ctrl throttle · [ ] trim · F/G flaps · B brakes · C camera · V weather · X stick feel · M sound · Tab map · N destination · P autopilot (PgUp/PgDn alt, , . hdg) · R runway · T air start"
 	help.add_theme_font_size_override("font_size", 14)
 	help.add_theme_color_override("font_color", Color(1, 1, 1, 0.7))
 	help.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
@@ -61,6 +96,7 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	_notice_time -= delta
 	_notice.visible = _notice_time > 0.0
+	_help.visible = not _map.visible
 	# The cockpit view has real instruments, so the text readout is hidden there.
 	var cam := get_viewport().get_camera_3d()
 	_panel.visible = not (cam and cam.get("cockpit_view"))
@@ -85,4 +121,39 @@ func _process(delta: float) -> void:
 		"WX  %s" % a.weather_name,
 		"STICK %s" % a.stick_preset,
 	])
+	var ap := a.autopilot
+	var lines: Array[String] = []
+	if ap.engaged:
+		lines.append("AP  %s  ALT %d ft" % [ap.mode_text(), ap.altitude_ft()])
+	var dest := ap.destination_info()
+	if not dest.is_empty():
+		lines.append("%s %s  %.1f nm  %03d°" % [dest.icao, dest.name, dest.distance / 1852.0, int(roundf(dest.bearing)) % 360])
+		if ap.route_msa_ft > 0:
+			lines.append("MSA %d ft" % ap.route_msa_ft)
+	_ap.text = "\n".join(lines)
+	_terrain_timer -= delta
+	if _terrain_timer <= 0.0:
+		_terrain_timer = 0.25
+		_terrain_alert = _terrain_ahead()
+	_terrain.visible = _terrain_alert and int(Time.get_ticks_msec() / 300) % 2 == 0
 	_warning.visible = a.stalled and not a.on_ground and int(Time.get_ticks_msec() / 250) % 2 == 0
+
+
+## A simple terrain awareness check: does the path over the next 25 s (straight ahead,
+## at the current climb or descent rate) pass within 60 m of the ground?
+## Quiet on the ground, close to an airport, and with flaps down (you're landing).
+func _terrain_ahead() -> bool:
+	var a := _aircraft
+	var world := get_tree().get_first_node_in_group("world")
+	if world == null or not world.has_method("terrain_height") or a.on_ground or a.height_agl < 15.0 or a.flaps > 0:
+		return false
+	var p := a.global_position + a.origin_offset
+	for ap in a.autopilot.airports():
+		if Vector2(p.x, p.z).distance_to(ap.pos) < 3500.0:
+			return false
+	var v := a.linear_velocity
+	for k in range(1, 11):
+		var q := p + v * (k * 2.5)
+		if q.y - world.terrain_height(q.x, q.z) < 60.0:
+			return true
+	return false

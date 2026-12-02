@@ -2,7 +2,8 @@
 
 A small but real flight sim: a 6-DOF light aircraft (Cessna 172 class) with an engine and
 propeller model, wind and turbulence, raycast landing gear, streamed real-world terrain of the
-Swiss Alps, chase and cockpit cameras, and a HUD.
+Swiss Alps with OpenStreetMap land cover, two airports, an autopilot, a moving map, chase and
+cockpit cameras, and a HUD.
 
 ## Worlds
 
@@ -11,6 +12,9 @@ Swiss Alps, chase and cockpit cameras, and a HUD.
   Jungfrau on the skyline.
 - **Home field:** the old Interlaken military airfield (LSMI, runway 06/24, elevation 571 m /
   1,873 ft). Taking off on 06 heads up the valley towards Lake Brienz.
+- **Second airport:** Meiringen air base (LSMM, runway 10/28, 2,000 m, elevation 577 m / 1,893 ft),
+  18 km away at the far end of Lake Brienz, placed from its OpenStreetMap runway. Fly up the lake
+  to get there. R puts you on the runway of whichever airport is nearer.
 - **Elevation data:** the free [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/)
   dataset, about 13 m resolution near you and 52 m far away. Tiles are cached in
   `~/.local/share/godot/app_userdata/Flight Sim Starter/dem_cache`, so only the first visit to
@@ -19,13 +23,29 @@ Swiss Alps, chase and cockpit cameras, and a HUD.
 - **Level of detail:** terrain is a quadtree of chunks, from 11 m spacing under you to 170 m at
   30 km. Chunks are built on worker threads and refined when better data arrives.
 - **Collision:** a heightmap patch follows the aircraft, and a solid slab sits under the airfield.
-- **Scenery:** trees, farmsteads and villages are scattered within 4 km, on slopes, valley floors
-  and flat ground. Further out, forests are painted into the ground.
+- **Land cover:** forests, meadows, farmland, towns, industrial areas, rivers, ponds, rock, scree
+  and glaciers come from OpenStreetMap and are painted into the ground at any distance.
+- **Scenery:** within 4 km, trees grow in the real forests (plus lone trees in meadows and
+  gardens), houses line the real streets of each town, sheds sit on industrial land, and each
+  farmyard gets a farmhouse and barn. Roads and railways are drawn as strips draped over the
+  ground: motorways with edge lines, main roads with dashed centre lines, and railways with
+  rails and sleepers. Bridges run straight between their ends; tunnels are left out.
+- **OpenStreetMap data:** baked into `data/osm/` (3.5 MB) by `tools/osm_bake.py`, so the game
+  needs no network for it. It covers 56 × 38 km from Thun to Meiringen and the Jungfrau.
+  Outside that, land cover falls back to a procedural guess. Map data © OpenStreetMap
+  contributors, available under the [Open Database License](https://www.openstreetmap.org/copyright).
 - **Floating origin:** every 2 km the world shifts back under the aircraft, so you can fly
   anywhere in the region without 32-bit precision jitter. Altitude is never shifted, so `y` is
   always metres above sea level.
 - **Somewhere else:** to fly from another place, change `origin_lat`/`origin_lon`,
-  `field_elevation`, `runway_heading` and `lakes` on the Terrain node (`scripts/real_terrain.gd`).
+  `airport_list` and `lakes` on the Terrain node (`scripts/real_terrain.gd`), then re-bake the
+  OpenStreetMap data for the new area:
+  ```
+  curl -LO https://download.geofabrik.de/europe/switzerland-latest.osm.pbf   # or your region
+  uv run --with osmium --with numpy --with pillow tools/osm_bake.py switzerland-latest.osm.pbf --bbox S,W,N,E
+  ```
+  Baking Switzerland takes about a minute. If you export the game, add `data/*` to the export
+  preset's non-resource files.
 
 **Procedural valley (`scenes/main_procedural.tscn`)**: the offline 8 km world. Run it with
 `godot --path . scenes/main_procedural.tscn`, or set it as the main scene. It is generated at
@@ -60,14 +80,20 @@ On Hyprland the window tiles. Toggle floating if you want the 1600×900 window.
 | Roll | A / D (or ← →) | Left stick X |
 | Rudder / nosewheel | Q / E | Right stick X |
 | Throttle | Shift / Ctrl (or = / -) | RT / LT |
-| Elevator trim | `[` / `]` | D-pad |
+| Elevator trim | `[` / `]` | D-pad ↑ ↓ |
 | Flaps down / up | F / G | RB / LB |
 | Brakes | B or Space | A |
 | Camera (chase/cockpit) | C | Y |
-| Reset on runway / air start | R / T | Back / Start |
+| Reset on nearest runway / air start | R / T | Back / Start |
 | Cycle weather | V | Left stick click |
 | Stick feel: Gentle / Normal / Sharp | X | Right stick click |
 | Sound on / off | M | — |
+| Map | Tab | B |
+| Map zoom | Z or mouse wheel | Right stick up / down (map open) |
+| Pick destination | N (or , . with the map open) | D-pad ← → (map open) |
+| Autopilot on / off | P | X |
+| Autopilot altitude ±100 ft | Page Up / Page Down | D-pad ↑ ↓ (autopilot on) |
+| Autopilot heading ±5° | , / . | D-pad ← → (autopilot on) |
 
 **First flight:** hold Shift to reach full throttle. Like a real single-engine prop plane, it
 pulls left on the takeoff roll, so hold a little right rudder (E, or the right stick) to stay on
@@ -97,6 +123,43 @@ Aircraft node. To check a controller, run
 All bindings are in `scripts/controls.gd`. For a HOTAS with an absolute throttle
 lever, set `throttle_axis` on the Aircraft node to the lever's axis index.
 
+## Autopilot
+
+A basic two-axis autopilot like the ones in GPS-equipped light aircraft (`scripts/autopilot.gd`).
+It flies the elevator and ailerons, and centres the ball with a little rudder. **The throttle stays
+yours.**
+- **Engaging:** press P (or X) once you're above 100 ft. It holds your current altitude, rounded to
+  100 ft, and your current heading, or flies to the destination if you've picked one.
+- **HDG:** holds the heading bug, turning at up to 25° of bank. , and . (d-pad ← →) move the bug
+  5° per press, or repeatedly while held.
+- **NAV:** flies straight to the destination airport, correcting for wind. N (or the d-pad with
+  the map open) cycles destinations, nearest first, skipping the airport you're already at.
+  About 2.5 km out it switches to CIRCLE, a left-hand orbit 900 m around the field, until you take
+  over to land.
+- **ALT:** Page Up/Down (d-pad ↑ ↓) changes the target altitude by 100 ft. It climbs or descends
+  at up to 700 ft/min. In a climb it gives up climb rate to keep at least about 65 kt, so add
+  power for a faster climb.
+- **Disconnecting:** press P again, push the stick past half travel, touch the ground, or reset.
+- **Terrain:** NAV flies a straight line and doesn't steer around mountains. The HUD and map show
+  the route's **MSA**: the highest ground on the line ahead plus 1,000 ft. For Interlaken to
+  Meiringen that's 6,300 ft. A **TERRAIN · PULL UP** warning flashes when the path over the next 25 s
+  comes within 60 m of the ground. It stays quiet near airports and with flaps down.
+
+Test flight: from an air start (T) with 75% power, NAV to Meiringen at 6,500 ft climbed at 66–68 kt
+and 400–700 fpm. It held altitude within 5 ft and began circling Meiringen 7½ minutes later.
+
+## Map
+
+Tab (or B on the gamepad) opens a north-up moving map centred on the aircraft (`scripts/map.gd`).
+- **Background:** shaded relief coloured by elevation and OpenStreetMap land cover, rendered on a
+  worker thread from the same elevation data as the terrain. It's 60 km across at 50 m per pixel,
+  plus 12 m per pixel close to the aircraft for the two closest zooms.
+- **On top:** roads (motorways orange, main roads yellow, minor roads white at close zoom),
+  railways, town and lake names, peaks with their heights, both airports with their runways, your
+  track, and a dashed line to the destination.
+- **Header:** distance and bearing to the destination, the route MSA, and the autopilot mode.
+- **Zoom:** 5, 10, 20 or 40 km across.
+
 ## Sound
 
 All sound is synthesised at startup by `scripts/sound.gd`, so there are no audio files:
@@ -122,15 +185,22 @@ scripts/aircraft.gd     flight model + landing gear  ← the interesting part
 scripts/airframe.gd     procedural 3D model, moving surfaces, cockpit (@tool: shows in editor)
 scripts/instruments.gd  six-pack gauges drawn in 2D, shown on the panel via a SubViewport
 shaders/fuselage.gdshader  paint stripe + window cut-outs
-scripts/real_terrain.gd streamed real-world terrain: quadtree LOD, collision, scenery, floating origin
+scripts/real_terrain.gd streamed real-world terrain: quadtree LOD, collision, scenery, roads,
+                        airports, map rendering, floating origin
 scripts/dem.gd          elevation tile download, disk cache and thread-safe sampling
+scripts/land_cover.gd   loads the baked OpenStreetMap land cover, roads and labels
+tools/osm_bake.py       bakes data/osm/ from an OpenStreetMap extract
+data/osm/               baked land cover (one byte per 6.6 m), roads and railways, map labels
+scripts/autopilot.gd    heading / navigation / altitude hold autopilot
+scripts/map.gd          pop-up moving map
 scripts/terrain.gd      procedural world: heightmap, collision, water, forests, farms, villages
 scripts/airfield.gd     runway, markings, taxiway, apron, hangars, windsock (shared by both worlds)
 scripts/scenery.gd      tree, house and noise-texture builders (shared)
-shaders/terrain.gdshader   procedural ground: grass, fields, rock, snow, shores
+shaders/terrain.gdshader   procedural ground: grass, fields, towns, rivers, rock, glaciers, snow
+shaders/road.gdshader      roads and railways, with markings
 shaders/water.gdshader     rivers and lakes
 scripts/camera_rig.gd   chase/cockpit camera (reads interpolated transform)
-scripts/hud.gd          text HUD + stall warning
+scripts/hud.gd          text HUD, stall and terrain warnings, autopilot status
 scripts/windsock.gd     runway windsock driven by the wind and gusts
 scripts/sound.gd        synthesised engine, wind, stall horn, tyre and flap sounds
 scripts/controls.gd     autoload, builds the input map
@@ -176,11 +246,15 @@ about a second of opposite rudder and forward stick.
 
 ## Suggested next steps
 
-1. **Real land cover:** place forests, lakes, rivers, roads and towns from OpenStreetMap,
-   and use aerial imagery as the ground texture (swisstopo SWISSIMAGE is free).
-2. **More airfields:** add Bern-Belp, Saanen and the Meiringen air base as extra `Airfield` nodes.
-3. **Cockpit look-around:** let the mouse or right stick (with a modifier) pan the cockpit camera.
-4. **Engine management:** mixture, carb heat, magnetos, fuel burn and weight and balance.
-5. **Your own aircraft model:** import a glTF in place of the `Airframe` node. Keep the
+1. **Aerial imagery:** use swisstopo SWISSIMAGE (free) as the ground texture near the aircraft.
+2. **Real buildings:** place OpenStreetMap building footprints, with their heights, instead of
+   scattered houses.
+3. **Approach mode:** let the autopilot fly a final approach to the runway into wind, and add an
+   autothrottle.
+4. **More airfields:** Bern-Belp, Saanen and Reichenbach are one line each in `airport_list`
+   (widen the OSM bake area for the first two).
+5. **Cockpit look-around:** let the mouse or right stick (with a modifier) pan the cockpit camera.
+6. **Engine management:** mixture, carb heat, magnetos, fuel burn and weight and balance.
+7. **Your own aircraft model:** import a glTF in place of the `Airframe` node. Keep the
    control-surface pivots, or call your own animation from `update_visuals()`.
-6. **Higher fidelity:** bind JSBSim through GDExtension and use Godot only for rendering and input.
+8. **Higher fidelity:** bind JSBSim through GDExtension and use Godot only for rendering and input.
