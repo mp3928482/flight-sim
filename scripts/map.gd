@@ -3,7 +3,8 @@ extends Control
 ##
 ## North-up and centred on the aircraft. Shows shaded relief with OpenStreetMap land
 ## cover, roads and railways, towns, peaks, airports, your track, and the line to the
-## autopilot destination. Z (or the mouse wheel, or the right stick up/down) zooms;
+## autopilot destination. Z zooms out a step (wrapping round to the closest view after the
+## widest); the mouse wheel or the right stick up/down zoom either way;
 ## N, or the d-pad left/right while the map is open, picks a destination.
 
 const ZOOMS := [5000.0, 10000.0, 20000.0, 40000.0]  # metres across the map
@@ -81,7 +82,8 @@ func _process(delta: float) -> void:
 	if not visible:
 		return
 	if Input.is_action_just_pressed("map_zoom"):
-		_zoom = (_zoom + ZOOMS.size() - 1) % ZOOMS.size()
+		# Each press zooms out a step; past the widest view it starts again from the closest.
+		_zoom = (_zoom + 1) % ZOOMS.size()
 	_zoom_timer -= delta
 	if _zoom_timer <= 0.0:
 		if Input.is_action_pressed("map_zoom_in"):
@@ -143,7 +145,7 @@ func _draw() -> void:
 	title += "    AP " + ("%s  %d ft" % [ap.mode_text(), ap.altitude_ft()] if ap.engaged else "off")
 	draw_string(_font, r.position + Vector2(12, 26), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1, 1, 1))
 	draw_string(_font, r.position + Vector2(12, r.size.y - 14),
-		"Tab close · Z / wheel zoom · N or d-pad ← → destination · P (gamepad X) fly there on autopilot", HORIZONTAL_ALIGNMENT_LEFT, -1, 14,
+		"Tab close · Z zoom out · wheel zoom · N or d-pad ← → destination · P (gamepad X) fly there on autopilot", HORIZONTAL_ALIGNMENT_LEFT, -1, 14,
 		Color(1, 1, 1, 0.7))
 	var world := _world()
 	var lc: LandCover = world.land_cover if world and "land_cover" in world else null

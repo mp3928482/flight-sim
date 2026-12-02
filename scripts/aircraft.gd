@@ -20,13 +20,18 @@ const SEA_LEVEL_DENSITY := 1.225  # kg/m³, ISA
 ## 0 = smooth air, 0.3 = light chop, 1 = moderate-to-severe turbulence.
 @export_range(0.0, 1.0) var turbulence := 0.3
 
-## Weather presets cycled with V: [name, wind kt, wind from °, turbulence].
+## Weather presets cycled with V: [name, wind kt, wind from (° from the location's
+## prevailing wind), turbulence].
 const WEATHER := [
 	["Calm", 0.0, 0.0, 0.0],
-	["Light breeze", 8.0, 340.0, 0.3],
-	["Gusty crosswind", 16.0, 290.0, 0.6],
-	["Rough day", 25.0, 320.0, 1.0],
+	["Light breeze", 8.0, 0.0, 0.3],
+	["Gusty crosswind", 16.0, -50.0, 0.6],
+	["Rough day", 25.0, -20.0, 1.0],
 ]
+## Where the wind usually blows from here (the location sets it: 340° in the Alps,
+## the easterly trade wind in the Caribbean).
+var prevailing_wind_deg := 340.0
+var ditched := false
 var weather_name := "Light breeze"
 
 @export_group("Geometry")
@@ -204,6 +209,12 @@ func _ready() -> void:
 	_gust.seed = randi()
 	engine_rpm = idle_rpm
 	_compute_rigging()
+	var locs := get_node_or_null(^"/root/Locations")
+	if locs and get_tree().get_first_node_in_group("world") != null:
+		prevailing_wind_deg = float(locs.get_value("wind_from", prevailing_wind_deg))
+	for preset in WEATHER:
+		if preset[0] == weather_name:
+			wind_from_deg = fposmod(prevailing_wind_deg + preset[2], 360.0)
 	_pending_reset = 1 if start_in_air else 0
 
 
@@ -275,6 +286,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	engine_rpm = lerpf(idle_rpm, static_rpm, sqrt(throttle))
 	for w in _wheels:
 		w.compression = 0.0
+	ditched = false
 	_pending_reset = -1
 	reset_physics_interpolation()
 
@@ -315,7 +327,7 @@ func cycle_weather() -> void:
 			i = (k + 1) % WEATHER.size()
 	weather_name = WEATHER[i][0]
 	wind_speed_kt = WEATHER[i][1]
-	wind_from_deg = WEATHER[i][2]
+	wind_from_deg = fposmod(prevailing_wind_deg + WEATHER[i][2], 360.0)
 	turbulence = WEATHER[i][3]
 
 
@@ -573,6 +585,10 @@ func _apply_gear(delta: float) -> void:
 			w.node.position = w.attach - Vector3(0, suspension_length, 0)
 			continue
 		on_ground = true
+		var on_water: bool = hit.collider != null and hit.collider.has_meta("water")
+		if on_water and not ditched:
+			ditched = true
+			notice.emit("Ditched in the sea!  R for the runway, T to start in the air")
 
 		var dist: float = origin.distance_to(hit.position) - wheel_radius
 		var comp := clampf(suspension_length - dist, 0.0, suspension_length)
@@ -592,6 +608,8 @@ func _apply_gear(delta: float) -> void:
 		var side := fwd.cross(n).normalized()
 
 		var long_limit := (rolling_mu + (brake_mu * brakes if w.brakes else 0.0)) * normal_force
+		if on_water:
+			long_limit = 0.9 * normal_force  # the wheels dig in
 		var f_long := clampf(-point_vel.dot(fwd) * 6000.0, -long_limit, long_limit)
 		var side_limit := side_mu * normal_force
 		var f_side := clampf(-point_vel.dot(side) * 9000.0, -side_limit, side_limit)

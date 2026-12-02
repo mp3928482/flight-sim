@@ -356,13 +356,13 @@ func _radio() -> void:
 		draw_rect(r, Color(0.16, 0.16, 0.17))
 		_text_at(r.get_center(), buttons[k], 14, INK)
 
-	# Transponder: Swiss VFR code 7000, mode C.
+	# Transponder: the VFR code (7000 in Europe, 1200 in the Americas), mode C.
 	top = y + 6
 	y = _unit(y, 100.0)
 	_text_at(Vector2(80, top + 50), "XPDR", 15, DIM)
 	draw_rect(Rect2(130, top + 22, W - 160, 50), Color(0.02, 0.05, 0.04))
 	var fl := roundi(aircraft.global_position.y * 3.28084 / 100.0)
-	_lcd(Vector2(146, top + 60), "7000  ALT  FL%03d" % maxi(fl, 0), 28, LCD)
+	_lcd(Vector2(146, top + 60), "%s  ALT  FL%03d" % [_squawk(), maxi(fl, 0)], 28, LCD)
 	var reply := int(Time.get_ticks_msec() / 400) % 5 == 0
 	_lcd(Vector2(W - 70, top + 60), "R" if reply else " ", 28, AMBER)
 
@@ -485,3 +485,8 @@ func _circle(c: Vector2, r: float) -> PackedVector2Array:
 	for k in 48:
 		pts.append(c + Vector2.from_angle(TAU * k / 48.0) * r)
 	return pts
+
+
+func _squawk() -> String:
+	var locs := get_node_or_null(^"/root/Locations")
+	return str(locs.get_value("squawk", "7000")) if locs else "7000"

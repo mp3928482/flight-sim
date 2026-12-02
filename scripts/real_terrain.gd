@@ -1,8 +1,9 @@
 extends Node3D
-## Streams real-world terrain around the aircraft. The default is the Bernese Oberland
-## around Interlaken, with Lakes Thun and Brienz, Eiger, Mönch and Jungfrau to the south.
-## The home field is the old Interlaken military field (LSMI, runway 06/24); Meiringen
-## (LSMM, runway 10/28) is 18 km up Lake Brienz.
+## Streams real-world terrain around the aircraft, at whichever location is chosen
+## (see Locations and data/locations/). The exports below are the Bernese Oberland
+## defaults; a location's location.json overrides them at start-up.
+##  - alps: Interlaken (LSMI) and Meiringen (LSMM), Lakes Thun and Brienz, the Jungfrau.
+##  - usvi: St. Thomas (TIST), Beef Island (TUPJ), Virgin Gorda (TUPW), St. Croix (TISX).
 ##
 ## How it works:
 ##  - Elevation comes from Dem (public AWS terrain tiles, cached on disk).
@@ -16,6 +17,9 @@ extends Node3D
 ##    Outside that area, land cover falls back to a procedural guess.
 ##  - Trees, houses and road surfaces are built in 1 km cells near the aircraft. Further
 ##    out, forests and towns are painted into the ground shader.
+##  - Coasts and islands: an ocean surface at sea level, with the coastline taken from
+##    the OSM land/sea mask (the elevation data alone is too coarse at the shore).
+##    The sea surface is solid: touch it and you've ditched.
 ##  - Floating origin: when the aircraft gets 2 km from the origin, the whole world
 ##    shifts back, so 32-bit float precision never becomes a problem.
 ## World (Godot) position = absolute position − origin_offset. Heights are never shifted,
@@ -48,10 +52,19 @@ extends Node3D
 @export var scenery_cell := 1024.0
 @export var tree_attempts_per_cell := 1600
 
+@export var sea := false
+
 @export_group("Look")
 @export var rock_height := 2000.0
 @export var snow_height := 2750.0
 @export var noise_seed := 1337
+@export var trees := "alpine"      # or "tropical"
+@export var houses := "alpine"     # or "caribbean"
+@export var water_color := Color(0.06, 0.2, 0.22)  # glacial blue-green
+@export var shore_color := Color(0.44, 0.40, 0.29)
+@export var map_heights := [800.0, 1900.0, 2900.0]
+@export var bare_forest := 0.0     # tree cover on land OSM leaves blank
+@export_range(0.0, 1.0) var dryness := 0.0  # sunburnt grass
 
 @export_group("Nodes")
 @export var aircraft_path: NodePath = ^"../Aircraft"
@@ -61,6 +74,7 @@ var origin_offset := Vector3.ZERO
 var dem: Dem
 var land_cover := LandCover.new()
 var field_elevation := 0.0  # home airport
+var location_name := "Swiss Alps"
 
 var _aircraft: Aircraft
 var _camera: Camera3D
@@ -85,6 +99,8 @@ var _notice_timer := 0.0
 var _rebuild_later := []
 var _task_ids: Array[int] = []
 var _missing := 0
+var _ocean: MeshInstance3D
+var _sea_body: StaticBody3D
 
 
 ## True when everything wanted around the camera is built.
@@ -97,6 +113,7 @@ func _ready() -> void:
 	_aircraft = get_node(aircraft_path)
 	_camera = get_node(camera_path)
 	_start_ms = Time.get_ticks_msec()
+	_apply_location()
 
 	dem = Dem.new()
 	dem.name = "Dem"
@@ -104,11 +121,16 @@ func _ready() -> void:
 	dem.setup(origin_lat, origin_lon)
 	dem.tile_loaded.connect(_on_tile_loaded)
 	var t0 := Time.get_ticks_msec()
-	if land_cover.load_data(origin_lat, origin_lon):
+	var osm_dir := "res://data/locations/alps/osm"
+	var locs := get_node_or_null(^"/root/Locations")
+	if locs and not locs.id.is_empty():
+		osm_dir = locs.osm_dir()
+	land_cover.bare_forest = bare_forest
+	if land_cover.load_data(origin_lat, origin_lon, osm_dir):
 		print("OpenStreetMap land cover: %d x %d px, %d roads and railways (%d ms)" % [
 			land_cover.w, land_cover.h, land_cover.lines.size(), Time.get_ticks_msec() - t0])
 	else:
-		print("No baked OpenStreetMap data in %s; using procedural land cover" % LandCover.DIR)
+		print("No baked OpenStreetMap data in %s; using procedural land cover" % osm_dir)
 	for lake in lakes:
 		var a := dem.latlon_to_local(lake[2], lake[3])  # north-west corner (lat max → smaller z)
 		var b := dem.latlon_to_local(lake[1], lake[4])
@@ -119,7 +141,9 @@ func _ready() -> void:
 	_material.set_shader_parameter("detail", Scenery.noise_texture(0.008, 5, false))
 	_material.set_shader_parameter("detail_normal", Scenery.noise_texture(0.012, 4, true))
 	_material.set_shader_parameter("macro", Scenery.noise_texture(0.005, 3, false))
-	_material.set_shader_parameter("water_level", 560.0)
+	_material.set_shader_parameter("water_level", 0.0 if sea else (lakes[0][0] if not lakes.is_empty() else -100.0))
+	_material.set_shader_parameter("shore_color", shore_color)
+	_material.set_shader_parameter("dryness", dryness)
 	_material.set_shader_parameter("rock_height", rock_height)
 	_material.set_shader_parameter("snow_height", snow_height)
 	_material.set_shader_parameter("use_cover", true)
@@ -187,7 +211,7 @@ func _build_airports() -> void:
 		body.add_child(cs)
 		field.add_child(body)
 	field_elevation = _airports[0].elevation
-	# Air start: 600 m above home, heading up the runway towards Lake Brienz.
+	# Air start: 600 m above home, heading along the runway.
 	_air_spawn_abs = _airports[0].transform * Transform3D(Basis.IDENTITY, Vector3(0, 600, 400))
 
 
@@ -218,7 +242,9 @@ func _build_water() -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://shaders/water.gdshader")
 	mat.set_shader_parameter("ripples", Scenery.noise_texture(0.03, 3, true))
-	mat.set_shader_parameter("water_color", Color(0.06, 0.2, 0.22))  # glacial blue-green
+	mat.set_shader_parameter("water_color", water_color)
+	if sea:
+		_build_ocean(mat.get_shader_parameter("ripples"))
 	for lake in _lake_rects:
 		var rect: Rect2 = lake[1]
 		var plane := PlaneMesh.new()
@@ -229,6 +255,60 @@ func _build_water() -> void:
 		mi.position = Vector3(rect.get_center().x, lake[0] + 0.4, rect.get_center().y)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
+
+
+## The sea: one big plane at sea level that follows the camera, shaded by how deep the
+## water under it is (turquoise over sand, dark blue offshore). Plus a solid slab with
+## its top at sea level that follows the aircraft, so ditching stops you at the surface
+## instead of on the sea floor. (Jolt makes a WorldBoundaryShape3D only ~2 km across.)
+func _build_ocean(ripples: Texture2D) -> void:
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://shaders/ocean.gdshader")
+	mat.set_shader_parameter("ripples", ripples)
+	var plane := PlaneMesh.new()
+	plane.size = Vector2.ONE * view_distance * 3.2
+	plane.subdivide_width = 31
+	plane.subdivide_depth = 31
+	plane.material = mat
+	_ocean = MeshInstance3D.new()
+	_ocean.name = "Ocean"
+	_ocean.mesh = plane
+	_ocean.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_ocean)
+	_sea_body = StaticBody3D.new()
+	_sea_body.name = "SeaSurface"
+	_sea_body.set_meta("water", true)
+	var cs := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(3000, 40, 3000)
+	cs.shape = box
+	cs.position = Vector3(0, -20, 0)
+	_sea_body.add_child(cs)
+	add_child(_sea_body)
+
+
+func _apply_location() -> void:
+	var locs := get_node_or_null(^"/root/Locations")
+	if locs == null or locs.data.is_empty():
+		return
+	var o: Array = locs.get_value("origin", [origin_lat, origin_lon])
+	origin_lat = o[0]
+	origin_lon = o[1]
+	airport_list = locs.get_value("airports", airport_list)
+	lakes = locs.get_value("lakes", lakes)
+	sea = locs.get_value("sea", sea)
+	rock_height = locs.get_value("rock_height", rock_height)
+	snow_height = locs.get_value("snow_height", snow_height)
+	trees = locs.get_value("trees", trees)
+	houses = locs.get_value("houses", houses)
+	map_heights = locs.get_value("map_heights", map_heights)
+	var c: Array = locs.get_value("water_color", [water_color.r, water_color.g, water_color.b])
+	water_color = Color(c[0], c[1], c[2])
+	c = locs.get_value("shore_color", [shore_color.r, shore_color.g, shore_color.b])
+	shore_color = Color(c[0], c[1], c[2])
+	bare_forest = locs.get_value("bare_forest", bare_forest)
+	dryness = locs.get_value("dryness", dryness)
+	location_name = locs.display_name()
 
 
 func _build_collision_body() -> void:
@@ -255,6 +335,9 @@ func _physics_process(_delta: float) -> void:
 		_aircraft.reset_physics_interpolation()
 		_camera.global_position -= s
 		_update_spawns()
+	if _sea_body:
+		var a := _aircraft.global_position + origin_offset
+		_sea_body.position = Vector3(snappedf(a.x, 250.0), 0.0, snappedf(a.z, 250.0))
 
 
 func _process(delta: float) -> void:
@@ -265,6 +348,9 @@ func _process(delta: float) -> void:
 		_timer = 0.1
 		_prune_tasks()
 		_update_spawns()
+		if _ocean:
+			var cam := _camera_abs()
+			_ocean.position = Vector3(snappedf(cam.x, 1000.0), 0.0, snappedf(cam.z, 1000.0))
 		_update_scenery()  # first, so nearby trees and houses aren't stuck behind distant terrain
 		_update_chunks()
 		_update_collision()
@@ -285,7 +371,7 @@ func _check_ready(delta: float) -> void:
 	_notice_timer -= delta
 	if _notice_timer <= 0.0:
 		_notice_timer = 2.0
-		_aircraft.notice.emit("Loading Swiss Alps terrain… %d tiles to go" % dem.pending())
+		_aircraft.notice.emit("Loading %s terrain… %d tiles to go" % [location_name, dem.pending()])
 
 
 func _exit_tree() -> void:
@@ -450,7 +536,9 @@ func _chunk_arrays(x0: float, z0: float, size: float, s: Sampler) -> Array:
 			idx.append_array(PackedInt32Array([a, b, c, b, d, c]))
 
 	# Skirts: a strip hanging down from each edge hides cracks against coarser neighbours.
-	var depth := step * 2.0 + 15.0
+	# On steep hillsides a coarse neighbour's edge can be tens of metres off, so be generous
+	# (over the sea a crack would show the ocean surface far below).
+	var depth := step * 4.0 + 80.0
 	var edges := [
 		[range(0, n), Vector3.FORWARD],                       # north edge (j = 0), faces -Z
 		[range((n - 1) * n, n * n), Vector3.BACK],            # south edge, faces +Z
@@ -603,11 +691,13 @@ func _scenery_done(cell: Vector2i, x0: float, z0: float, data: Dictionary) -> vo
 		return  # dropped while building
 	var root := Node3D.new()
 	root.position = Vector3(x0, 0, z0)
+	var caribbean := houses == "caribbean"
 	var specs := [
 		["conifers", Scenery.conifer_mesh()],
 		["broadleaf", Scenery.broadleaf_mesh()],
-		["houses_red", Scenery.house_mesh(Color(0.55, 0.2, 0.13), Vector3(8, 5, 11))],
-		["houses_grey", Scenery.house_mesh(Color(0.3, 0.31, 0.33), Vector3(8, 5, 11))],
+		["palms", Scenery.palm_mesh()],
+		["houses_red", Scenery.house_mesh(Color(0.6, 0.22, 0.15) if caribbean else Color(0.55, 0.2, 0.13), Vector3(8, 5, 11))],
+		["houses_grey", Scenery.house_mesh(Color(0.86, 0.86, 0.83) if caribbean else Color(0.3, 0.31, 0.33), Vector3(8, 5, 11))],
 		["barns", Scenery.house_mesh(Color(0.35, 0.36, 0.37), Vector3(12, 6, 20))],
 		["sheds", Scenery.house_mesh(Color(0.5, 0.51, 0.52), Vector3(30, 8, 45))],
 	]
@@ -635,7 +725,8 @@ func _scenery_done(cell: Vector2i, x0: float, z0: float, data: Dictionary) -> vo
 ## without it, villages and farmsteads are made up.
 func _scenery_data(x0: float, z0: float, size: float, attempts: int, seed: int, s: Sampler) -> Dictionary:
 	var out := {}
-	for k in ["conifers", "broadleaf", "houses_red", "houses_grey", "barns", "sheds"]:
+	var tropical := trees == "tropical"
+	for k in ["conifers", "broadleaf", "palms", "houses_red", "houses_grey", "barns", "sheds"]:
 		var xf: Array[Transform3D] = []
 		var cols: Array[Color] = []
 		out[k] = [xf, cols]
@@ -656,19 +747,37 @@ func _scenery_data(x0: float, z0: float, size: float, attempts: int, seed: int, 
 		if s.in_corridor(x, z):
 			continue
 		var h := s.height(x, z)
+		if s.sea and h < 0.6:
+			continue
 		var nrm := s.normal(x, z)
 		var forest := 1.0 - s.masks(x, z, h, nrm, 0.0).a
+		var coast := false
 		if osm:
 			var v := lc.value_at(x, z)
-			if v >= LandCover.ROAD_BIT:
+			if v >= LandCover.ROAD_BIT or v & 127 == LandCover.SEA:
 				continue
 			# Lone trees in meadows and gardens.
 			if v in [LandCover.NONE, LandCover.MEADOW, LandCover.RESIDENTIAL, LandCover.FARMYARD]:
-				forest = maxf(forest, 0.04 * smoothstep(1900.0, 1600.0, h))
+				forest = maxf(forest, (0.08 if tropical else 0.04) * smoothstep(1900.0, 1600.0, h))
+			# Palms along the beaches.
+			if tropical and v == LandCover.SAND:
+				coast = true
+				forest = 0.12
 		if rng.randf() > forest * 0.95 or nrm.y < 0.6:
 			continue
 		var sc := rng.randf_range(0.7, 1.4)
 		var tint := rng.randf_range(0.8, 1.15)
+		if tropical:
+			# Palms by the shore and in town; dry broadleaf woodland up the hills.
+			var palm_odds := 0.85 if coast else (0.35 if lc.class_at(x, z) == LandCover.RESIDENTIAL else 0.08)
+			if h < 30.0:
+				palm_odds = maxf(palm_odds, 0.4)
+			if rng.randf() < palm_odds:
+				place.call("palms", x, z, rng.randf() * TAU, Vector3(sc, rng.randf_range(0.8, 1.3), sc), Color(tint, tint, tint))
+			else:
+				place.call("broadleaf", x, z, rng.randf() * TAU, Vector3(sc * 0.9, sc * rng.randf_range(0.6, 0.9), sc * 0.9),
+					Color(tint * 0.95, tint * rng.randf_range(1.0, 1.12), tint * 0.75))
+			continue
 		if rng.randf() < 0.1 + 0.85 * smoothstep(700.0, 1500.0, h):
 			place.call("conifers", x, z, rng.randf() * TAU, Vector3(sc, sc * rng.randf_range(0.9, 1.4), sc), Color(tint, tint, tint))
 		else:
@@ -677,6 +786,10 @@ func _scenery_data(x0: float, z0: float, size: float, attempts: int, seed: int, 
 				Color(2.6, 1.2, 0.4) * tint if autumn else Color(tint, tint * rng.randf_range(0.95, 1.1), tint * 0.9))
 
 	var tints := [Color(1, 1, 1), Color(1, 0.95, 0.85), Color(0.95, 0.9, 0.78), Color(0.85, 0.85, 0.85)]
+	if houses == "caribbean":
+		# Pastel walls: white, butter yellow, coral, mint, sky blue, peach.
+		tints = [Color(1, 1, 1), Color(1, 0.93, 0.6), Color(1, 0.7, 0.62), Color(0.68, 0.92, 0.8),
+			Color(0.7, 0.85, 1.0), Color(1, 0.82, 0.66)]
 	var house := func(x: float, z: float, yaw: float) -> void:
 		var kind := "houses_red" if rng.randf() < 0.5 else "houses_grey"
 		place.call(kind, x, z, yaw, Vector3.ONE, tints[rng.randi() % tints.size()])
@@ -847,6 +960,8 @@ func request_map(center: Vector2, size_m: float, px: int, done: Callable, fine :
 	var half := size_m * 0.5
 	var sampler := _sampler(center.x - half, center.y - half, center.x + half, center.y + half, fine)
 	var lakes := _lake_rects
+	if sea:
+		lakes = lakes + [[0.0, Rect2(-1e9, -1e9, 2e9, 2e9)]]  # the sea: water wherever it's below sea level
 	_task_ids.append(WorkerThreadPool.add_task(func() -> void:
 		var img := _map_image(center, size_m, px, sampler, lakes)
 		done.call_deferred(img, center, size_m)))
@@ -874,9 +989,10 @@ func _map_image(center: Vector2, size_m: float, px: int, s: Sampler, lakes: Arra
 			var nrm := Vector3(-hx, 2.0 * mpp_map, -hz).normalized()
 			var shade := clampf(0.55 + 0.75 * (nrm.dot(light) - 0.6), 0.25, 1.25)
 			# Elevation tint: green valleys, tan slopes, grey rock, white peaks.
-			var col := Color(0.72, 0.82, 0.6).lerp(Color(0.84, 0.8, 0.66), smoothstep(800.0, 1600.0, h))
-			col = col.lerp(Color(0.8, 0.78, 0.76), smoothstep(1900.0, 2500.0, h))
-			col = col.lerp(Color(0.97, 0.97, 0.99), smoothstep(2900.0, 3300.0, h))
+			var mh: Array = map_heights
+			var col := Color(0.72, 0.82, 0.6).lerp(Color(0.84, 0.8, 0.66), smoothstep(mh[0], mh[0] * 2.0, h))
+			col = col.lerp(Color(0.8, 0.78, 0.76), smoothstep(mh[1], mh[1] * 1.3, h))
+			col = col.lerp(Color(0.97, 0.97, 0.99), smoothstep(mh[2], mh[2] * 1.15, h))
 			var x := x0 + (i + 0.5) * mpp_map
 			var z := z0 + (j + 0.5) * mpp_map
 			var water := false
@@ -892,7 +1008,8 @@ func _map_image(center: Vector2, size_m: float, px: int, s: Sampler, lakes: Arra
 				LandCover.FARMLAND, LandCover.ORCHARD: col = col.lerp(Color(0.9, 0.88, 0.66), 0.5)
 				LandCover.ROCK: col = Color(0.8, 0.78, 0.75)
 				LandCover.GLACIER: col = Color(0.9, 0.95, 1.0)
-				LandCover.WATER: water = true
+				LandCover.WATER, LandCover.SEA: water = true
+				LandCover.SAND: col = Color(0.93, 0.88, 0.72)
 			if water:
 				col = Color(0.55, 0.72, 0.88)
 				shade = 1.0
@@ -910,6 +1027,7 @@ func _sampler(x0: float, z0: float, x1: float, z1: float, fine: bool) -> Sampler
 	s.airports = _airports
 	s.lakes = _lake_rects
 	s.lc = land_cover
+	s.sea = sea
 	return s
 
 
@@ -952,6 +1070,7 @@ class Sampler:
 	var airports: Array[Airport] = []
 	var lakes := []
 	var lc: LandCover
+	var sea := false
 	var macro := FastNoiseLite.new()
 	var forest := FastNoiseLite.new()
 
@@ -988,7 +1107,28 @@ class Sampler:
 				h = lerpf(h, lv - 4.0, smoothstep(lv + 2.5, lv + 0.6, h))
 		for ap in airports:
 			h = lerpf(ap.elevation, h, smoothstep(0.0, 500.0, ap.distance(x, z, 120.0, 300.0)))
+		if sea and lc.has_sea and lc.covers(x, z):
+			# The coastline comes from OSM: keep land above the water and the sea below it.
+			var f := lc.land_fraction(x, z)
+			if f < 1.0:
+				h = lerpf(minf(h, -sea_depth(x, z)), maxf(h, 0.7), smoothstep(0.3, 0.7, f))
+			else:
+				h = maxf(h, 0.7)
+		elif sea and h < 1.5:
+			# Beyond the baked area the tiles read 0–1 m over the sea: call that open sea.
+			h = lerpf(-45.0, h, smoothstep(0.8, 1.5, h))
 		return h
+
+	## Made-up sea floor: a sandy shallow band along the shore, shelving to tens of
+	## metres a couple of kilometres out, with patches of reef and deeper holes.
+	## (The public elevation tiles are flat at 0 m over most of this sea.)
+	func sea_depth(x: float, z: float) -> float:
+		var d := lc.shore_distance(x, z)
+		if d < 0.0:
+			return 45.0
+		var depth := 1.2 + 8.0 * (1.0 - exp(-d / 140.0)) + 30.0 * (1.0 - exp(-d / 1500.0)) + 0.005 * maxf(d - 3000.0, 0.0)
+		var patch := forest.get_noise_2d(x * 0.7, z * 0.7)
+		return depth * (1.0 + 0.55 * patch * smoothstep(80.0, 400.0, d))
 
 	func normal(x: float, z: float) -> Vector3:
 		var e := 8.0
@@ -1015,6 +1155,12 @@ class Sampler:
 			if (lake[1] as Rect2).has_point(Vector2(x, z)):
 				shore = maxf(shore, smoothstep(lake[0] + 2.0, lake[0] + 0.3, h))
 		var lawn := smoothstep(140.0, 60.0, af)
+		if sea:
+			# Sand on the beaches and on the sea floor.
+			shore = maxf(shore, smoothstep(1.6, 0.8, h))
+			if w.size() > 6:
+				shore = maxf(shore, w[6])
+			shore *= 1.0 - lawn
 		if not w.is_empty():
 			var farm_osm := w[0] * smoothstep(220.0, 380.0, af) * (1.0 - shore)
 			var f_osm := w[1] * (1.0 - shore) * smoothstep(250.0, 400.0, af)

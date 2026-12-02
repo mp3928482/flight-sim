@@ -13,6 +13,7 @@ config/features=PackedStringArray("4.7", "Forward Plus")
 [autoload]
 
 Controls="*res://scripts/controls.gd"
+Locations="*res://scripts/locations.gd"
 
 [display]
 

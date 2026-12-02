@@ -1,34 +1,41 @@
 class_name LandCover
 extends RefCounted
-## OpenStreetMap land cover, roads, railways and map labels, baked into data/osm/
-## by tools/osm_bake.py. Positions use the same local metres as Dem (+X east, +Z south).
+## OpenStreetMap land cover, roads, railways and map labels, baked into each location's
+## osm/ folder (data/locations/<id>/osm) by tools/osm_bake.py. Positions use the same local metres as Dem (+X east, +Z south).
 ##
 ## After load() nothing here changes, so worker threads can read it freely.
 ## Map data © OpenStreetMap contributors (ODbL).
 
-const DIR := "res://data/osm"
-enum { NONE, MEADOW, FARMLAND, FOREST, RESIDENTIAL, INDUSTRIAL, WATER, ROCK, GLACIER, ORCHARD, FARMYARD, SCRUB }
+enum { NONE, MEADOW, FARMLAND, FOREST, RESIDENTIAL, INDUSTRIAL, WATER, ROCK, GLACIER, ORCHARD, FARMYARD, SCRUB, SEA, SAND }
 const ROAD_BIT := 128
 enum { MOTORWAY, TRUNK, PRIMARY, SECONDARY, TERTIARY, MINOR, RAIL, LINK }
 const LINE_WIDTH := [22.0, 13.0, 9.0, 7.5, 6.5, 5.0, 4.0, 6.0]
-## Ground-shader weights per class: [farm, forest, town, water, rock, glacier].
+## Ground-shader weights per class: [farm, forest, town, water, rock, glacier, sand].
+const NW := 7
 const WEIGHTS := [
-	[0.0, 0.0, 0.0, 0.0, 0.0, 0.0],   # NONE: open grass
-	[0.45, 0.0, 0.0, 0.0, 0.0, 0.0],  # MEADOW: mown in strips, so a faint patchwork
-	[1.0, 0.0, 0.0, 0.0, 0.0, 0.0],   # FARMLAND
-	[0.0, 1.0, 0.0, 0.0, 0.0, 0.0],   # FOREST
-	[0.0, 0.0, 1.0, 0.0, 0.0, 0.0],   # RESIDENTIAL
-	[0.0, 0.0, 1.0, 0.0, 0.0, 0.0],   # INDUSTRIAL
-	[0.0, 0.0, 0.0, 1.0, 0.0, 0.0],   # WATER
-	[0.0, 0.0, 0.0, 0.0, 1.0, 0.0],   # ROCK
-	[0.0, 0.0, 0.0, 0.0, 0.0, 1.0],   # GLACIER
-	[0.5, 0.3, 0.0, 0.0, 0.0, 0.0],   # ORCHARD
-	[0.3, 0.0, 0.5, 0.0, 0.0, 0.0],   # FARMYARD
-	[0.0, 0.4, 0.0, 0.0, 0.0, 0.0],   # SCRUB
+	[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],   # NONE: open grass
+	[0.45, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],  # MEADOW: mown in strips, so a faint patchwork
+	[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],   # FARMLAND
+	[0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],   # FOREST
+	[0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0],   # RESIDENTIAL
+	[0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0],   # INDUSTRIAL
+	[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],   # WATER
+	[0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0],   # ROCK
+	[0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],   # GLACIER
+	[0.5, 0.3, 0.0, 0.0, 0.0, 0.0, 0.0],   # ORCHARD
+	[0.3, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0],   # FARMYARD
+	[0.0, 0.4, 0.0, 0.0, 0.0, 0.0, 0.0],   # SCRUB
+	[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],   # SEA (under the ocean surface; sand at the edge)
+	[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],   # SAND: beaches
 ]
 const CELL := 1024.0  # line index cell size (m)
 
 var loaded := false
+var dir := ""
+var has_sea := false    # the bake has a land/sea mask
+## Extra forest weight on land OSM says nothing about (tropical islands are mostly
+## unmapped scrub forest, where the Alps are mostly unmapped pasture).
+var bare_forest := 0.0
 var attribution := ""
 var w := 0
 var h := 0
@@ -45,12 +52,18 @@ var _grid := PackedByteArray()
 var _ox := 0.0
 var _oz := 0.0
 var _cells := {}        # Vector2i -> PackedInt32Array of line ids
+var _seadist := PackedByteArray()  # distance from shore, coarse grid
+var _sd_w := 0
+var _sd_h := 0
+var _sd_mpp := 1.0      # metres per seadist pixel
+var _sd_unit := 20.0    # metres per seadist step
 
 
 ## Loads the baked data. Returns false (and the world falls back to procedural
 ## land cover) if it is missing.
-func load_data(origin_lat: float, origin_lon: float) -> bool:
-	var path := DIR + "/osm.json"
+func load_data(origin_lat: float, origin_lon: float, data_dir: String) -> bool:
+	dir = data_dir
+	var path := dir + "/osm.json"
 	if not FileAccess.file_exists(path):
 		return false
 	var meta: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
@@ -66,14 +79,14 @@ func load_data(origin_lat: float, origin_lon: float) -> bool:
 	h = meta.h
 	bounds = Rect2(_ox, _oz, w * mpp, h * mpp)
 	attribution = meta.attribution
-	_grid = FileAccess.get_file_as_bytes(DIR + "/landcover.bin").decompress(w * h, FileAccess.COMPRESSION_GZIP)
+	_grid = FileAccess.get_file_as_bytes(dir + "/landcover.bin").decompress(w * h, FileAccess.COMPRESSION_GZIP)
 	if _grid.size() != w * h:
 		push_warning("land cover data is damaged; using procedural land cover")
 		return false
 
 	var to_local := func(u: float, v: float) -> Vector2:
 		return Vector2(_ox + u * mpp, _oz + v * mpp)
-	var xy := FileAccess.get_file_as_bytes(DIR + "/lines.bin").to_float32_array()
+	var xy := FileAccess.get_file_as_bytes(dir + "/lines.bin").to_float32_array()
 	for e in meta.lines:
 		var start: int = e[1]
 		var count: int = e[2]
@@ -104,6 +117,20 @@ func load_data(origin_lat: float, origin_lon: float) -> bool:
 		peaks.append([p[0], to_local.call(p[1], p[2]), float(p[3])])
 	for p in meta.lakes:
 		lakes.append([p[0], to_local.call(p[1], p[2])])
+	if meta.has("sea_distance") and FileAccess.file_exists(dir + "/seadist.bin"):
+		var sd: Dictionary = meta.sea_distance
+		_sd_w = sd.w
+		_sd_h = sd.h
+		_sd_mpp = mpp * float(sd.step)
+		_sd_unit = sd.unit
+		_seadist = FileAccess.get_file_as_bytes(dir + "/seadist.bin").decompress(_sd_w * _sd_h, FileAccess.COMPRESSION_GZIP)
+		if _seadist.size() != _sd_w * _sd_h:
+			_seadist = PackedByteArray()
+	# A coastal bake marks the sea; check a corner row for it rather than trusting a flag.
+	for i in range(0, w, maxi(1, w / 64)):
+		if _grid[i] & 127 == SEA or _grid[(h - 1) * w + i] & 127 == SEA:
+			has_sea = true
+			break
 	loaded = true
 	return true
 
@@ -133,7 +160,8 @@ func road_at(x: float, z: float) -> bool:
 ## Ground-shader weights averaged over a square footprint (m), so distant, coarse
 ## terrain gets a blend rather than a speckle of single pixels.
 func weights(x: float, z: float, footprint: float) -> PackedFloat32Array:
-	var out := PackedFloat32Array([0, 0, 0, 0, 0, 0])
+	var out := PackedFloat32Array()
+	out.resize(NW)
 	var k := clampi(int(footprint / 30.0), 1, 3)
 	var step := footprint / k
 	var n := 0
@@ -143,13 +171,57 @@ func weights(x: float, z: float, footprint: float) -> PackedFloat32Array:
 			if c < 0:
 				continue
 			var wt: Array = WEIGHTS[c]
-			for m in 6:
+			for m in NW:
 				out[m] += wt[m]
+			if c == NONE:
+				out[1] += bare_forest
 			n += 1
 	if n > 0:
-		for m in 6:
+		for m in NW:
 			out[m] /= n
 	return out
+
+
+## How much of the ground here is land rather than sea, 0..1, interpolated between
+## pixels so the coastline is smooth. 1 outside the data or without a sea mask.
+func land_fraction(x: float, z: float) -> float:
+	if not has_sea:
+		return 1.0
+	if not bounds.has_point(Vector2(x, z)):
+		return 1.0
+	# Clamp at the edges of the data (returning "land" there drew a thin false shoreline
+	# all along the boundary).
+	var u := clampf((x - _ox) / mpp - 0.5, 0.0, w - 1.001)
+	var v := clampf((z - _oz) / mpp - 0.5, 0.0, h - 1.001)
+	var i := floori(u)
+	var j := floori(v)
+	var fu := u - i
+	var fv := v - j
+	var a := 0.0 if _grid[j * w + i] & 127 == SEA else 1.0
+	var b := 0.0 if _grid[j * w + i + 1] & 127 == SEA else 1.0
+	var c := 0.0 if _grid[(j + 1) * w + i] & 127 == SEA else 1.0
+	var d := 0.0 if _grid[(j + 1) * w + i + 1] & 127 == SEA else 1.0
+	return lerpf(lerpf(a, b, fu), lerpf(c, d, fu), fv)
+
+
+## Distance (m) from here out to the nearest shore, interpolated; 0 on land, and
+## -1 where the bake has no such data.
+func shore_distance(x: float, z: float) -> float:
+	if _seadist.is_empty():
+		return -1.0
+	var u := (x - _ox) / _sd_mpp
+	var v := (z - _oz) / _sd_mpp
+	var i := floori(u)
+	var j := floori(v)
+	if i < 0 or j < 0 or i >= _sd_w - 1 or j >= _sd_h - 1:
+		return -1.0
+	var fu := u - i
+	var fv := v - j
+	var a := float(_seadist[j * _sd_w + i])
+	var b := float(_seadist[j * _sd_w + i + 1])
+	var c := float(_seadist[(j + 1) * _sd_w + i])
+	var d := float(_seadist[(j + 1) * _sd_w + i + 1])
+	return lerpf(lerpf(a, b, fu), lerpf(c, d, fu), fv) * _sd_unit
 
 
 ## Direction (radians, atan2(z, x)) of the road nearest this point within ~25 m, or NAN.

@@ -73,6 +73,57 @@ static func broadleaf_mesh() -> ArrayMesh:
 	return mesh
 
 
+## A coconut palm: a leaning, slightly curved trunk and a crown of drooping fronds.
+static func palm_mesh() -> ArrayMesh:
+	if _cache.has("palm"):
+		return _cache["palm"]
+	var bark := plain_mat(Color(0.45, 0.38, 0.28), false)
+	var fronds := plain_mat(Color(0.22, 0.4, 0.14), true)
+	fronds.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# Trunk: four segments, each leaning a little more.
+	var st_trunk := SurfaceTool.new()
+	st_trunk.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var top := Vector3.ZERO
+	var seg := 2.4
+	for k in 4:
+		var lean := 0.06 + 0.05 * k
+		var b := Basis(Vector3.FORWARD, -lean)
+		var mid := top + b * Vector3(0, seg * 0.5, 0)
+		st_trunk.append_from(_cylinder(0.17, 0.2 - 0.01 * k, seg, 6), 0, Transform3D(b, mid))
+		top += b * Vector3(0, seg, 0)
+	# Fronds: long, narrow, bent quads radiating from the top, each two segments long.
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for k in 9:
+		var yaw := TAU * k / 9.0 + 0.3 * sin(k * 2.1)
+		var dir := Vector3(cos(yaw), 0, sin(yaw))
+		var side := Vector3(-dir.z, 0, dir.x)
+		var p0 := top
+		var p1 := top + dir * 2.0 + Vector3(0, 0.6, 0)
+		var p2 := top + dir * 4.0 + Vector3(0, -0.6, 0)
+		var w0 := 0.15
+		var w1 := 0.75
+		var w2 := 0.1
+		for q in [[p0, p1, w0, w1], [p1, p2, w1, w2]]:
+			var a: Vector3 = q[0]
+			var c: Vector3 = q[1]
+			var wa: float = q[2]
+			var wc: float = q[3]
+			var a_l := a - side * wa
+			var a_r := a + side * wa
+			var c_l := c - side * wc
+			var c_r := c + side * wc
+			for v in [a_l, c_l, c_r, a_l, c_r, a_r]:
+				st.set_normal(Vector3.UP)
+				st.add_vertex(v - Vector3(0, absf((v - top).dot(side)) * 0.3, 0))
+	var mesh := st_trunk.commit()
+	mesh.surface_set_material(0, bark)
+	st.commit(mesh)
+	mesh.surface_set_material(1, fronds)
+	_cache["palm"] = mesh
+	return mesh
+
+
 static func _cylinder(top: float, bottom: float, height: float, segments: int) -> CylinderMesh:
 	var c := CylinderMesh.new()
 	c.top_radius = top

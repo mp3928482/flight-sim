@@ -4,7 +4,7 @@ render_mode diffuse_burley, specular_schlick_ggx;
 //  - grass with large-scale colour variation, dry patches and fine detail
 //  - farmland: a patchwork of crop fields with furrows and hedgerows
 //  - rock on steep slopes and high ground (triplanar), snow on the peaks
-//  - mud at the water's edge, mown grass around the airfield
+//  - mud (or sand) at the water's edge, mown grass around the airfield
 // Vertex COLOR carries masks: r = farmland, g = shore, b = airfield lawn,
 // a = 1 - forest canopy (so a plain white vertex colour means "no forest").
 // With use_cover, CUSTOM0 carries land cover from OpenStreetMap: r = town, g = river or
@@ -14,9 +14,11 @@ uniform sampler2D detail : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D detail_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D macro : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float water_level = -1.5;
+uniform vec3 shore_color = vec3(0.44, 0.40, 0.29);  // mud by lakes, sand by the sea (gamma, like the other colours here)
 uniform float rock_height = 360.0;   // bare rock takes over above this
 uniform float snow_height = 560.0;   // snow line
 uniform bool use_cover = false;
+uniform float dryness = 0.0;  // 0 = lush alpine grass, 1 = sunburnt
 
 varying vec3 wpos;
 varying vec3 wnrm;
@@ -101,6 +103,7 @@ void fragment() {
 	vec3 grass = mix(vec3(0.21, 0.33, 0.12), vec3(0.37, 0.45, 0.19), smoothstep(0.3, 0.7, m));
 	grass = mix(grass, vec3(0.45, 0.43, 0.26), smoothstep(0.62, 0.8, d_mid) * 0.6);
 	grass *= 0.82 + 0.36 * d_fine;
+	grass = mix(grass, mix(vec3(0.36, 0.38, 0.2), vec3(0.5, 0.46, 0.3), smoothstep(0.35, 0.75, m)) * (0.85 + 0.3 * d_fine), dryness);
 
 	// Mown airfield grass, striped along the runway.
 	float stripe = mod(floor(wpos.x / 9.0), 2.0);
@@ -114,7 +117,7 @@ void fragment() {
 	col = mix(col, farm, COLOR.r);
 
 	// Mud and silt at the water's edge, darker below the waterline.
-	vec3 mud = mix(vec3(0.44, 0.40, 0.29), vec3(0.24, 0.22, 0.17), smoothstep(0.0, -1.5, wpos.y - water_level));
+	vec3 mud = mix(shore_color, shore_color * 0.55, smoothstep(0.0, -1.5, wpos.y - water_level));
 	col = mix(col, mud * (0.85 + 0.3 * d_fine), COLOR.g);
 
 	// Forest canopy: seen from a distance, forests read as dark, mottled green.

@@ -172,7 +172,27 @@ func _decode_async(key: Vector3i, bytes: PackedByteArray) -> void:
 		# Terrarium encoding: height = R·256 + G + B/256 − 32768.
 		for i in 65536:
 			h[i] = data[i * 3] * 256.0 + data[i * 3 + 1] + data[i * 3 + 2] / 256.0 - 32768.0
+		_despike(h)
+		_despike(h)  # twice, for spikes two pixels wide
 		_store.call_deferred(key, h)))
+
+
+## The tiles have the odd bad sample: a needle kilometres high in the middle of the sea.
+## Replace any pixel that stands far above or below all its neighbours with their median.
+## (Real cliffs never jump 250 m between neighbouring pixels on every side.)
+static func _despike(h: PackedFloat32Array) -> void:
+	const LIMIT := 250.0
+	for y in range(1, 255):
+		for x in range(1, 255):
+			var i := y * 256 + x
+			var c := h[i]
+			var avg := (h[i - 1] + h[i + 1] + h[i - 256] + h[i + 256]) * 0.25
+			if absf(c - avg) < LIMIT:
+				continue
+			var nb := [h[i - 257], h[i - 256], h[i - 255], h[i - 1], h[i + 1], h[i + 255], h[i + 256], h[i + 257]]
+			nb.sort()
+			if c > nb[7] + LIMIT or c < nb[0] - LIMIT:
+				h[i] = (nb[3] + nb[4]) * 0.5
 
 
 func _exit_tree() -> void:

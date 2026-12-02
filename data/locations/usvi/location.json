@@ -1,0 +1,23 @@
+{
+	"name": "Virgin Islands",
+	"origin": [18.3373, -64.97334],
+	"airports": [
+		["St. Thomas", "TIST", 18.3373, -64.97334, 7.0, 87.4, 2134.0, 46.0],
+		["Beef Island", "TUPJ", 18.44559, -64.54153, 4.6, 60.5, 1390.0, 30.0],
+		["Virgin Gorda", "TUPW", 18.44646, -64.42792, 2.7, 15.1, 930.0, 23.0],
+		["St. Croix", "TISX", 17.7015, -64.80192, 22.6, 83.9, 3044.0, 46.0]
+	],
+	"lakes": [],
+	"sea": true,
+	"water_color": [0.05, 0.16, 0.14],
+	"rock_height": 9000.0,
+	"snow_height": 9999.0,
+	"trees": "tropical",
+	"houses": "caribbean",
+	"wind_from": 90.0,
+	"squawk": "1200",
+	"bare_forest": 0.55,
+	"dryness": 0.55,
+	"shore_color": [0.86, 0.80, 0.64],
+	"map_heights": [200.0, 9000.0, 9999.0]
+}

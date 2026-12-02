@@ -1,13 +1,33 @@
 # Flight Sim Starter (Godot 4.7)
 
 A small but real flight sim: a 6-DOF light aircraft (Cessna 172 class) with an engine and
-propeller model, wind and turbulence, raycast landing gear, streamed real-world terrain of the
-Swiss Alps with OpenStreetMap land cover, two lit airports, day/dusk/night, an autopilot, a
-moving map, a detailed working cockpit, a chase camera, and a HUD.
+propeller model, wind and turbulence, raycast landing gear, streamed real-world terrain with
+OpenStreetMap land cover in two locations (the Swiss Alps and the Virgin Islands), lit airports,
+day/dusk/night, an autopilot, a moving map, a detailed working cockpit, a chase camera, and a HUD.
 
 ## Worlds
 
-**Swiss Alps (default, `scenes/main.tscn`)**: real elevation around Interlaken, streamed as you fly.
+**Real-world locations (`scenes/main.tscn`)**: press **O** to switch between them. The game
+remembers the last one you flew (in `user://settings.cfg`); `godot --path . -- --location=usvi`
+picks one for a single run. Each location is a folder in `data/locations/` with a
+`location.json` (airports, lakes, sea, prevailing wind, look) and its own OpenStreetMap bake.
+
+**Virgin Islands (`usvi`)**: St. Thomas, St. John, the British Virgin Islands and St. Croix.
+- **Home field:** Cyril E. King, St. Thomas (TIST, runway 10/28, 2,134 m, elevation 7 m). The
+  runway runs along the shore, with Charlotte Amalie on the hills to the east.
+- **Other airports:** Beef Island, Tortola (TUPJ, 07/25, 45 km east), Virgin Gorda (TUPW, 03/21,
+  a short 930 m strip), and St. Croix (TISX, 10/28, 3,044 m, 70 km south across open water).
+  All four are placed from their OpenStreetMap runways.
+- **The sea:** an ocean surface at sea level, turquoise over the sandy shallows and dark blue
+  offshore (shaded from the water depth behind it), with foam at the shore. The coastline comes
+  from OpenStreetMap; the elevation tiles are flat at 0 m over most of this sea, so the sea floor
+  is made up from distance to the shore. Touch the water and you've ditched: R or T to go again.
+- **Look:** dry scrub forest on the hills, sunburnt grass, sandy beaches, palms along the shore
+  and in town, pastel houses with red and white roofs.
+- **Weather:** the easterly trade wind (the weather presets turn about it, so "Light breeze" is
+  straight down runway 10), and the transponder shows the US VFR code 1200.
+
+**Swiss Alps (`alps`)**: real elevation around Interlaken, streamed as you fly.
 - **What you see:** Lakes Thun and Brienz, the Lauterbrunnen valley, and Eiger, Mönch and
   Jungfrau on the skyline.
 - **Home field:** the old Interlaken military airfield (LSMI, runway 06/24, elevation 571 m /
@@ -19,7 +39,8 @@ moving map, a detailed working cockpit, a chase camera, and a HUD.
   dataset, about 13 m resolution near you and 52 m far away. Tiles are cached in
   `~/.local/share/godot/app_userdata/Flight Sim Starter/dem_cache`, so only the first visit to
   an area needs the internet. The first start takes a few seconds; the plane waits on the runway
-  ("Loading Swiss Alps terrain…").
+  ("Loading Bernese Oberland terrain…"). The odd bad sample (a needle kilometres high) is
+  filtered out as tiles load.
 - **Level of detail:** terrain is a quadtree of chunks, from 11 m spacing under you to 170 m at
   30 km. Chunks are built on worker threads and refined when better data arrives.
 - **Collision:** a heightmap patch follows the aircraft, and a solid slab sits under the airfield.
@@ -30,22 +51,30 @@ moving map, a detailed working cockpit, a chase camera, and a HUD.
   farmyard gets a farmhouse and barn. Roads and railways are drawn as strips draped over the
   ground: motorways with edge lines, main roads with dashed centre lines, and railways with
   rails and sleepers. Bridges run straight between their ends; tunnels are left out.
-- **OpenStreetMap data:** baked into `data/osm/` (3.5 MB) by `tools/osm_bake.py`, so the game
+- **OpenStreetMap data:** baked into `data/locations/alps/osm/` (3.5 MB) by `tools/osm_bake.py`, so the game
   needs no network for it. It covers 56 × 38 km from Thun to Meiringen and the Jungfrau.
   Outside that, land cover falls back to a procedural guess. Map data © OpenStreetMap
   contributors, available under the [Open Database License](https://www.openstreetmap.org/copyright).
 - **Floating origin:** every 2 km the world shifts back under the aircraft, so you can fly
   anywhere in the region without 32-bit precision jitter. Altitude is never shifted, so `y` is
   always metres above sea level.
-- **Somewhere else:** to fly from another place, change `origin_lat`/`origin_lon`,
-  `airport_list` and `lakes` on the Terrain node (`scripts/real_terrain.gd`), then re-bake the
-  OpenStreetMap data for the new area:
-  ```
-  curl -LO https://download.geofabrik.de/europe/switzerland-latest.osm.pbf   # or your region
-  uv run --with osmium --with numpy --with pillow tools/osm_bake.py switzerland-latest.osm.pbf --bbox S,W,N,E
-  ```
-  Baking Switzerland takes about a minute. If you export the game, add `data/*` to the export
-  preset's non-resource files.
+
+**Adding a location:** make a folder `data/locations/<id>/` with a `location.json` (copy one of
+the others; every key is described at the top of `scripts/locations.gd`), then bake the
+OpenStreetMap data for the area into its `osm/` folder. Get the data from a
+[Geofabrik](https://download.geofabrik.de/) extract, or for a small area straight from the
+Overpass API (that's how the Virgin Islands were fetched):
+```
+curl -LO https://download.geofabrik.de/europe/switzerland-latest.osm.pbf
+uv run --with osmium --with numpy --with pillow tools/osm_bake.py switzerland-latest.osm.pbf \
+    --bbox 46.50,7.55,46.84,8.28 --out data/locations/alps/osm
+uv run --with osmium --with numpy --with pillow --with scipy tools/osm_bake.py usvi.osm \
+    --bbox 17.62,-65.15,18.52,-64.25 --zoom 13 --coast --no-rivers --min-peak 150 \
+    --out data/locations/usvi/osm
+```
+`--coast` builds the land/sea mask from the coastline, for islands and coasts. The bake prints
+every runway it finds (centre, true heading, length), which is what goes in `airports`. If you
+export the game, add `data/*` to the export preset's non-resource files.
 
 **Procedural valley (`scenes/main_procedural.tscn`)**: the offline 8 km world. Run it with
 `godot --path . scenes/main_procedural.tscn`, or set it as the main scene. It is generated at
@@ -113,11 +142,12 @@ On Hyprland the window tiles. Toggle floating if you want the 1600×900 window.
 | Reset on nearest runway / air start | R / T | Back / Start |
 | Cycle weather | V | Left stick click |
 | Day / dusk / night | L | — |
+| Next location (Alps ↔ Virgin Islands) | O | — |
 | Stick feel: Gentle / Normal / Sharp | X | Right stick click |
 | Auto-rudder on / off (on at start) | U | — |
 | Sound on / off | M | — |
 | Map | Tab | B |
-| Map zoom | Z or mouse wheel | Right stick up / down (map open) |
+| Map zoom | Z steps out (then back to closest), mouse wheel in / out | Right stick up / down (map open) |
 | Pick destination | N (or , . with the map open) | D-pad ← → (map open) |
 | Autopilot on (hold heading and altitude) / off | P | X |
 | Autopilot: fly to destination / back to heading hold | H, or P with the map open | X (map open) |
@@ -216,7 +246,7 @@ on the "Aircraft" audio bus stops loud moments from clipping. Change `master_vol
 ## Layout
 
 ```
-scenes/main.tscn        Swiss Alps world: sky/fog, sun, streamed terrain, aircraft, camera, HUD
+scenes/main.tscn        real-world locations: sky/fog, sun, streamed terrain, aircraft, camera, HUD
 scenes/main_procedural.tscn  the same, with the procedural valley
 scenes/aircraft.tscn    RigidBody3D, collision boxes, cockpit camera marker
 scripts/aircraft.gd     flight model + landing gear  ← the interesting part
@@ -228,8 +258,10 @@ scripts/real_terrain.gd streamed real-world terrain: quadtree LOD, collision, sc
                         airports, map rendering, floating origin
 scripts/dem.gd          elevation tile download, disk cache and thread-safe sampling
 scripts/land_cover.gd   loads the baked OpenStreetMap land cover, roads and labels
-tools/osm_bake.py       bakes data/osm/ from an OpenStreetMap extract
-data/osm/               baked land cover (one byte per 6.6 m), roads and railways, map labels
+scripts/locations.gd    autoload: the list of locations, the current one, O to switch
+data/locations/<id>/    location.json, plus osm/: baked land cover (one byte per pixel), roads
+                        and railways, map labels, and (by the sea) distance to the shore
+tools/osm_bake.py       bakes a location's osm/ folder from an OpenStreetMap extract
 scripts/autopilot.gd    heading / navigation / altitude hold autopilot
 scripts/map.gd          pop-up moving map
 scripts/terrain.gd      procedural world: heightmap, collision, water, forests, farms, villages
@@ -240,6 +272,7 @@ scripts/scenery.gd      tree, house and noise-texture builders (shared)
 shaders/terrain.gdshader   procedural ground: grass, fields, towns, rivers, rock, glaciers, snow
 shaders/road.gdshader      roads and railways, with markings
 shaders/water.gdshader     rivers and lakes
+shaders/ocean.gdshader     the sea: depth-tinted shallows, foam, swell
 scripts/camera_rig.gd   chase/cockpit camera with look-around (reads interpolated transform)
 scripts/hud.gd          text HUD, stall and terrain warnings, autopilot status
 scripts/windsock.gd     runway windsock driven by the wind and gusts
@@ -292,11 +325,14 @@ about a second of opposite rudder and forward stick.
    scattered houses.
 3. **Approach mode:** let the autopilot fly a final approach to the runway into wind, and add an
    autothrottle.
-4. **More airfields:** Bern-Belp, Saanen and Reichenbach are one line each in `airport_list`
-   (widen the OSM bake area for the first two).
-5. **Engine management:** make the mixture, carb heat and magneto controls work, and let the
+4. **More airfields:** Bern-Belp, Saanen and Reichenbach are one line each in the Alps'
+   `location.json` (widen the OSM bake area for the first two); Anegada, Culebra and Vieques
+   would extend the Virgin Islands the same way.
+5. **Seaplanes:** floats, and water landings at the Charlotte Amalie and Christiansted
+   seaplane bases.
+6. **Engine management:** make the mixture, carb heat and magneto controls work, and let the
    fuel gauges' burn affect weight and balance.
-6. **Night scenery:** lit windows in towns and street lights along roads.
-7. **Your own aircraft model:** import a glTF in place of the `Airframe` node. Keep the
+7. **Night scenery:** lit windows in towns and street lights along roads.
+8. **Your own aircraft model:** import a glTF in place of the `Airframe` node. Keep the
    control-surface pivots, or call your own animation from `update_visuals()`.
-8. **Higher fidelity:** bind JSBSim through GDExtension and use Godot only for rendering and input.
+9. **Higher fidelity:** bind JSBSim through GDExtension and use Godot only for rendering and input.
