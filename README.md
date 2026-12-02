@@ -114,6 +114,7 @@ On Hyprland the window tiles. Toggle floating if you want the 1600×900 window.
 | Cycle weather | V | Left stick click |
 | Day / dusk / night | L | — |
 | Stick feel: Gentle / Normal / Sharp | X | Right stick click |
+| Auto-rudder on / off (on at start) | U | — |
 | Sound on / off | M | — |
 | Map | Tab | B |
 | Map zoom | Z or mouse wheel | Right stick up / down (map open) |
@@ -124,9 +125,13 @@ On Hyprland the window tiles. Toggle floating if you want the 1600×900 window.
 | Autopilot heading ±5° | , / . | D-pad ← → (autopilot on) |
 
 **First flight:** hold Shift to reach full throttle. Like a real single-engine prop plane, it
-pulls left on the takeoff roll, so hold a little right rudder (E, or the right stick) to stay on
-the centre line. At about 55 kt, ease back on S to rotate, then climb at 70–80 kt with some
-right rudder still held. For an easier start, press T to begin in the air, 600 m above the field.
+pulls left at high power and low speed (engine torque, P-factor and slipstream). **Auto-rudder**,
+on by default, holds against that for you: it keeps the nose straight on the runway and the ball
+centred in the air, so you only need the left stick. At about 55 kt, ease back on S to rotate,
+then climb at 70–80 kt. Your own rudder (Q/E or the right stick) adds to the assist. On the
+ground, the assist then holds whatever heading you steered to. Press U to fly with the rudder
+fully manual. Without the assist, a full-power takeoff roll swings about 10° left with no wind
+(18° in the default breeze from the left), unless you hold right rudder. For an easier start, press T to begin in the air, 600 m above the field.
 
 **Weather:** V cycles Calm → Light breeze (default, 8 kt) → Gusty crosswind → Rough day. Watch the
 windsock beside the runway. The HUD shows the wind, and IAS differs from ground speed (GS) by

@@ -103,6 +103,13 @@ const STICK_PRESETS := [
 	["Sharp", 0.5, 5.0, 1.0, 1.0],
 ]
 var stick_preset := "Normal"
+## Auto-rudder assist (toggle with U): keeps the nose straight on the ground and the
+## ball centred in the air, against engine torque, P-factor and crosswind. Your own
+## rudder input still adds to it, and on the ground it holds whatever heading you
+## steered to last.
+@export var auto_rudder := true
+var _auto_hdg := 0.0
+var _auto_int := 0.0
 ## Short notices for the HUD ("Weather: Calm", "Stick: Gentle").
 signal notice(text: String)
 
@@ -229,6 +236,8 @@ func _physics_process(delta: float) -> void:
 	if Input.is_action_just_pressed("weather"):
 		cycle_weather()
 		notice.emit("Weather: %s" % weather_name)
+	if Input.is_action_just_pressed("auto_rudder") and player_controlled:
+		toggle_auto_rudder()
 	if Input.is_action_just_pressed("stick_sensitivity"):
 		cycle_stick()
 		notice.emit("Stick: %s" % stick_preset)
@@ -281,7 +290,8 @@ func _read_input(delta: float) -> void:
 		aileron = move_toward(aileron, _expo(Input.get_axis("roll_left", "roll_right")) * roll_authority, step)
 		# While Y is held the right stick looks around instead of steering.
 		var yaw_in := 0.0 if Input.is_action_pressed("look_hold") else Input.get_axis("yaw_left", "yaw_right")
-		rudder = move_toward(rudder, _expo(yaw_in), step)
+		var assist := auto_rudder_command(delta, yaw_in) if auto_rudder else 0.0
+		rudder = move_toward(rudder, clampf(_expo(yaw_in) + assist, -1.0, 1.0), step)
 
 	if throttle_axis >= 0:
 		# Most throttle levers read -1 at full power and +1 at idle.
@@ -307,6 +317,31 @@ func cycle_weather() -> void:
 	wind_speed_kt = WEATHER[i][1]
 	wind_from_deg = WEATHER[i][2]
 	turbulence = WEATHER[i][3]
+
+
+## The auto-rudder's share of the rudder for this step. pilot_in is your own rudder input.
+func auto_rudder_command(delta: float, pilot_in: float) -> float:
+	var r := rad_to_deg(-(global_basis.inverse() * angular_velocity).y)  # yaw rate, nose right +, °/s
+	var hv := Vector2(linear_velocity.x, linear_velocity.z).length()
+	if on_ground:
+		_auto_int = 0.0
+		# Steering yourself, or nearly stopped: the heading to hold follows you.
+		if absf(pilot_in) > 0.05 or hv < 2.0:
+			_auto_hdg = heading_deg()
+			return 0.0
+		var err := wrapf(_auto_hdg - heading_deg(), -180.0, 180.0)
+		return clampf(0.12 * err - 0.12 * r, -0.8, 0.8)
+	# In the air: centre the ball (cancel sideslip), as the autopilot's yaw damper does.
+	_auto_hdg = heading_deg()
+	_auto_int = clampf(_auto_int + beta * 1.5 * delta, -0.4, 0.4)
+	return clampf(3.0 * beta + _auto_int, -0.6, 0.6)
+
+
+func toggle_auto_rudder() -> void:
+	auto_rudder = not auto_rudder
+	_auto_int = 0.0
+	_auto_hdg = heading_deg()
+	notice.emit("Auto-rudder: %s" % ("on" if auto_rudder else "off"))
 
 
 func cycle_stick() -> void:
