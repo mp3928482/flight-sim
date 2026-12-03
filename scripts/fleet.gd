@@ -1,5 +1,6 @@
 extends Node
-## The aircraft you can fly. Y switches to the next type and restarts the flight
+## The aircraft you can fly: the trainer, the fast single and the amphibian (the trainer on
+## floats). Y switches to the next type and restarts the flight
 ## (the choice is remembered in user://settings.cfg); `-- --aircraft=fast` picks one
 ## for a single run.
 ##
@@ -72,9 +73,58 @@ const TYPES := {
 			"accent": Color(0.55, 0.06, 0.05),
 		},
 	},
+	"seaplane": {
+		"name": "Amphibian (floats, retractable wheels, 180 hp)",
+		"aircraft": {
+			"mass": 1180.0,
+			"inertia": Vector3(2300.0, 3300.0, 1600.0),
+			"max_power_kw": 134.0,         # 180 hp
+			"static_thrust": 3500.0,
+			"static_rpm": 2400.0,
+			"redline_rpm": 2700.0,
+			"cd_0": 0.045,                 # the floats are draggy
+			"cn_beta": 0.09,               # a ventral fin and the float fins
+			"cm_0": 0.03,
+			"rigged_speed": 46.0,
+			"rigged_throttle": 0.75,
+			"retractable": true,
+			"gear_drag": 0.004,            # the wheels only peek out of the floats
+			"gear_time": 5.0,
+			# Two nose wheels in the float bows, two mains behind the steps.
+			"gear_points": [
+				[Vector3(-1.35, -1.25, -2.3), true, false, "nose"],
+				[Vector3(1.35, -1.25, -2.3), true, false, "nose"],
+				[Vector3(-1.35, -1.2, 0.75), false, true, "left"],
+				[Vector3(1.35, -1.2, 0.75), false, true, "right"],
+			],
+			"suspension_length": 0.45,
+			"wheel_radius": 0.22,
+			"spring_k": 30000.0,
+			"damper_c": 3500.0,
+			"floats": true,
+			# Keel points, bow to stern on each float: [position, waterplane area m², aft].
+			"float_points": [
+				[Vector3(-1.35, -1.86, -2.5), 0.45, false],
+				[Vector3(-1.35, -1.97, -1.2), 0.6, false],
+				[Vector3(-1.35, -2.0, 0.25), 0.6, false],
+				[Vector3(-1.35, -1.8, 1.7), 0.45, true],
+				[Vector3(1.35, -1.86, -2.5), 0.45, false],
+				[Vector3(1.35, -1.97, -1.2), 0.6, false],
+				[Vector3(1.35, -2.0, 0.25), 0.6, false],
+				[Vector3(1.35, -1.8, 1.7), 0.45, true],
+			],
+			"v_speeds": [36.0, 85.0, 48.0, 120.0, 155.0],
+			"air_spawn_speed": 52.0,
+		},
+		"airframe": {
+			"floats": true,
+			"paint": Color(0.96, 0.96, 0.94),
+			"accent": Color(0.0, 0.42, 0.5),
+		},
+	},
 }
 
-var ids: Array[String] = ["trainer", "fast"]
+var ids: Array[String] = ["trainer", "fast", "seaplane"]
 var id := DEFAULT
 var start_in_air := false  # set by the start menu
 

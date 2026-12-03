@@ -348,14 +348,24 @@ func _radio() -> void:
 	var lcd := Rect2(30, top + 30, W - 60, 60)
 	draw_rect(lcd, Color(0.02, 0.05, 0.04))
 	if ap.engaged:
-		var lat := "NAV" if ap.lateral == "NAV" else "HDG"
+		var lat: String = ap.lateral
+		var vert := "ALT"
+		if lat == "APR" and not ap.approach.is_empty():
+			lat = "APR" if ap.approach_phase in ["POSN", "OUTB"] else "LOC"
+			vert = "GS" if ap.approach_phase == "GS" else "ALT"
 		_lcd(lcd.position + Vector2(16, 42), "AP", 32, LCD)
 		_lcd(lcd.position + Vector2(90, 42), lat, 32, LCD)
-		_lcd(lcd.position + Vector2(180, 42), "ALT", 32, LCD)
-		var right := ("%s" % ap.destination_info().get("icao", "")) if lat == "NAV" else "%03d°" % (roundi(ap.heading_bug) % 360)
+		_lcd(lcd.position + Vector2(180, 42), vert, 32, LCD)
+		var right := "%03d°" % (roundi(ap.heading_bug) % 360)
+		if ap.lateral == "NAV":
+			right = "%s" % ap.destination_info().get("icao", "")
+		elif ap.lateral == "APR" and not ap.approach.is_empty():
+			right = "%s%s" % [ap.approach.icao, ap.approach.runway]
 		_lcd(lcd.position + Vector2(280, 42), "%s %5d" % [right, ap.altitude_ft()], 26, AMBER)
 	else:
 		_lcd(lcd.position + Vector2(16, 42), "AP OFF", 32, LCD * Color(1, 1, 1, 0.35))
+	if ap.autothrottle:
+		_lcd(lcd.position + Vector2(lcd.size.x - 120, 18), "A/T %3d" % roundi(ap.speed_target_kt), 18, AMBER)
 	var buttons := ["AP", "HDG", "NAV", "APR", "ALT", "UP", "DN"]
 	for k in buttons.size():
 		var r := Rect2(30 + k * (W - 60) / 7.0, top + 98, (W - 60) / 7.0 - 8, 30)

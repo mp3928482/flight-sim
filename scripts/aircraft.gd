@@ -146,6 +146,14 @@ signal notice(text: String)
 @export var side_mu := 0.8
 @export var max_steer_deg := 25.0
 
+@export_group("Floats")
+## Floats (a seaplane or amphibian): the aircraft floats, taxis, takes off and lands on
+## water. Each float point is [position on the keel, waterplane area m², aft (has a water
+## rudder)]; see _apply_floats. With retractable wheels too, it's an amphibian: wheels
+## up for water, down for runways (wheels down on the water dig in and flip you over).
+@export var floats := false
+@export var float_points: Array = []
+
 ## Airspeed dial arcs (kt): white bottom (Vso), white top (Vfe), green bottom (Vs1),
 ## green top (Vno) and the red line (Vne).
 @export var v_speeds: Array = [33.0, 85.0, 44.0, 129.0, 163.0]
@@ -155,6 +163,7 @@ signal notice(text: String)
 @export var air_spawn := Transform3D(Basis.IDENTITY, Vector3(0, 350, 1800))
 @export var air_spawn_speed := 50.0
 @export var start_in_air := false
+var spawn_on_water := false  # the runway spawn is a seaplane base
 
 # Control state (-1..1, throttle 0..1). Set directly when player_controlled is false.
 var elevator := 0.0
@@ -180,6 +189,7 @@ var g_load := 1.0
 var lateral_g := 0.0  # sideways load; 0 when the turn is coordinated
 var stalled := false
 var on_ground := false
+var afloat := false          # floats on the water
 var gear_down := true        # where the handle is
 var gear_position := 1.0     # 1 = down and locked, 0 = up
 var gear_warning := false    # low, slow and power back with the gear up
@@ -284,6 +294,7 @@ func _physics_process(delta: float) -> void:
 		_pending_reset = 1
 	if _pending_reset >= 0:
 		autopilot.disengage("Autopilot off")
+		autopilot.autothrottle = false
 	if Input.is_action_just_pressed("weather"):
 		cycle_weather()
 		notice.emit("Weather: %s" % weather_name)
@@ -300,12 +311,15 @@ func _physics_process(delta: float) -> void:
 	if retractable:
 		gear_position = move_toward(gear_position, 1.0 if gear_down else 0.0, delta / gear_time)
 		# Like the real horn: power pulled back (or landing flap) with the gear not down.
+		# (Not on an amphibian: wheels up is right for landing on water.)
 		gear_warning = gear_position < 1.0 and not on_ground and height_agl < 300.0 \
-			and (throttle < 0.25 or flaps >= 2)
+			and (throttle < 0.25 or flaps >= 2) and not floats
 	_update_atmosphere()
 	_update_engine(delta)
 	_apply_aerodynamics()
 	_apply_gear(delta)
+	if floats:
+		_apply_floats()
 
 	var accel := (linear_velocity - _last_velocity) / delta
 	_last_velocity = linear_velocity
@@ -329,8 +343,9 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		throttle = 0.75
 	else:
 		throttle = 0.0
-	# On the runway the gear is down; an air start begins cleaned up.
-	gear_down = not (retractable and _pending_reset == 1)
+	# On the runway the gear is down; an air start begins cleaned up, and so does a
+	# seaplane starting on the water.
+	gear_down = not (retractable and (_pending_reset == 1 or (floats and spawn_on_water)))
 	gear_position = 1.0 if gear_down else 0.0
 	trim = 0.0
 	engine_rpm = lerpf(idle_rpm, static_rpm, sqrt(throttle))
@@ -358,7 +373,7 @@ func _read_input(delta: float) -> void:
 	if throttle_axis >= 0:
 		# Most throttle levers read -1 at full power and +1 at idle.
 		throttle = clampf(0.5 - 0.5 * Input.get_joy_axis(throttle_axis_device, throttle_axis), 0.0, 1.0)
-	else:
+	elif not autopilot.autothrottle:  # (with it on, the throttle keys set its speed)
 		throttle = clampf(throttle + Input.get_axis("throttle_down", "throttle_up") * 0.5 * delta, 0.0, 1.0)
 
 	if not autopilot.engaged:  # the trim buttons set the autopilot's altitude instead
@@ -374,7 +389,7 @@ func toggle_gear() -> void:
 	if not retractable:
 		notice.emit("This aircraft's gear is fixed")
 		return
-	if gear_down and on_ground:
+	if gear_down and on_ground and not afloat:
 		notice.emit("Gear stays down on the ground (squat switch)")
 		return
 	gear_down = not gear_down
@@ -697,6 +712,88 @@ func _apply_gear(delta: float) -> void:
 		var f_side := clampf(-point_vel.dot(side) * 9000.0, -side_limit, side_limit)
 
 		apply_force(n * normal_force + fwd * f_long + side * f_side, offset)
+
+
+## Floats on the water: buoyancy at each float point, heave damping, planing lift once
+## the floats are moving fast, water drag with its "hump" before the floats get up on
+## the step, a strong sideways grip from the keels, and water rudders for taxiing.
+## On land (wheels up), the keels are skids.
+const WATER_DENSITY := 1025.0
+
+func _apply_floats() -> void:
+	afloat = false
+	var world := get_tree().get_first_node_in_group("world")
+	var level := NAN
+	if world and world.has_method("water_level"):
+		var p := global_position + origin_offset
+		level = world.water_level(p.x, p.z)
+	var space := get_world_3d().direct_space_state
+	var up := global_basis.y
+	var fwd := -global_basis.z
+	var fwd_h := Vector3(fwd.x, 0.0, fwd.z).normalized()
+	var side_h := Vector3(-fwd_h.z, 0.0, fwd_h.x)
+	for fp in float_points:
+		var local: Vector3 = fp[0]
+		var area: float = fp[1]
+		var aft: bool = fp[2]
+		var wp := global_transform * local
+		var offset := wp - global_position
+		var vp := linear_velocity + angular_velocity.cross(offset)
+		if not is_nan(level) and wp.y < level:
+			afloat = true
+			on_ground = true
+			var depth := minf(level - wp.y, 0.7)
+			var u := vp.dot(fwd_h)           # forward through the water
+			var vs := vp.dot(side_h)         # sideways
+			var f := Vector3.ZERO
+			# Buoyancy, and damping of the bobbing.
+			f.y += WATER_DENSITY * 9.81 * area * depth - 2600.0 * area * vp.y
+			# Planing: the faster the floats go, the more the water holds them up.
+			f.y += 0.5 * WATER_DENSITY * u * u * 0.012 * area
+			# Water drag: the hump (around 14 kt) while ploughing, then much less on the step.
+			var support := WATER_DENSITY * 9.81 * area * depth
+			var mu := 0.04 + 0.16 * exp(-pow((absf(u) - 7.0) / 3.5, 2.0))
+			# (Skin friction on the wetted bottom, which shrinks as the floats rise onto the step.)
+			var wetted := area * clampf(depth / 0.35, 0.0, 1.0) * 0.5
+			f -= fwd_h * signf(u) * (support * mu + 0.5 * WATER_DENSITY * 0.003 * wetted * u * u)
+			# The keels resist sliding sideways; the water rudders steer when slow.
+			var dir := side_h
+			if aft:
+				var steer := -rudder * deg_to_rad(28.0) * clampf(1.0 - absf(u) / 12.0, 0.0, 1.0)
+				dir = side_h.rotated(Vector3.UP, steer)
+				vs = vp.dot(dir)
+			f -= dir * vs * (900.0 + 500.0 * absf(vs)) * area * clampf(depth / 0.3, 0.2, 1.0)
+			apply_force(f, offset)
+			continue
+		if gear_position > 0.0:
+			continue  # on land the wheels do the work
+		# Keels as skids on land.
+		var from := wp + up * 0.5
+		var query := PhysicsRayQueryParameters3D.create(from, wp - up * 0.05, collision_mask, [get_rid()])
+		var hit := space.intersect_ray(query)
+		if hit.is_empty() or (hit.collider != null and hit.collider.has_meta("water")):
+			continue
+		on_ground = true
+		var pen: float = 0.55 - from.distance_to(hit.position)
+		var n: Vector3 = hit.normal
+		var normal_force := clampf(60000.0 * pen - 5000.0 * vp.dot(n), 0.0, 60000.0)
+		var slide := vp - n * vp.dot(n)
+		var friction := -slide.normalized() * minf(0.35 * normal_force, slide.length() * 4000.0) if slide.length() > 1e-3 else Vector3.ZERO
+		apply_force(n * normal_force + friction, offset)
+
+
+## Height of the centre of gravity above the runway for a start on the wheels (or, for
+## a seaplane at a water base, above the water).
+func spawn_height(on_water: bool) -> float:
+	if on_water and floats:
+		var keel := 0.0
+		for fp in float_points:
+			keel = minf(keel, (fp[0] as Vector3).y)
+		return -keel - 0.2
+	var low := 0.0
+	for gp in gear_points:
+		low = minf(low, (gp[0] as Vector3).y)
+	return -low + suspension_length + wheel_radius - 0.2
 
 
 func _process(delta: float) -> void:

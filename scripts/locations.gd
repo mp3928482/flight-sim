@@ -11,7 +11,8 @@ extends Node
 ##   origin         [lat, lon]: the middle of the world, usually the home airport
 ##   airports       [[name, ICAO, lat, lon, elevation m, runway true heading (of the
 ##                  lower-numbered end), length m, width m, "10/28" runway numbers
-##                  (optional)], ...]; the first is home unless the start menu picks another
+##                  (optional), "water" (optional: a seaplane base, the runway being a lane
+##                  on the water)], ...]; the first is home unless the start menu picks another
 ##   lakes          [[level m, lat min, lat max, lon min, lon max], ...]: flat lake surfaces
 ##   sea            true for coasts and islands: an ocean at sea level
 ##   water_color    [r, g, b] of lakes
@@ -27,6 +28,9 @@ extends Node
 ##   boats          true: sailboats moored in sheltered bays and sailing offshore
 ##   landmarks      [[kind, name, lat, lon, facing °], ...] built in full detail, e.g.
 ##                  ["beach_bar", "Soggy Dollar Bar", 18.44319, -64.76382, 180.0]
+##   imagery        aerial photos for the ground (see Imagery): {"url": a Web Mercator tile
+##                  URL with {z}, {x} and {y}, "zoom": the finest zoom (16), "credit": shown
+##                  on the map}
 
 const DIR := "res://data/locations"
 const SETTINGS := "user://settings.cfg"

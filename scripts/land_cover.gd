@@ -57,6 +57,11 @@ var _sd_w := 0
 var _sd_h := 0
 var _sd_mpp := 1.0      # metres per seadist pixel
 var _sd_unit := 20.0    # metres per seadist step
+## Real building footprints (see tools/osm_bake.py, buildings.bin): oriented rectangles.
+var building_count := 0
+var _bld := PackedByteArray()
+var _bld_rec := 21
+var _bld_cells := {}    # Vector2i -> PackedInt32Array of building ids (by centre)
 
 
 ## Loads the baked data. Returns false (and the world falls back to procedural
@@ -126,6 +131,20 @@ func load_data(origin_lat: float, origin_lon: float, data_dir: String) -> bool:
 		_seadist = FileAccess.get_file_as_bytes(dir + "/seadist.bin").decompress(_sd_w * _sd_h, FileAccess.COMPRESSION_GZIP)
 		if _seadist.size() != _sd_w * _sd_h:
 			_seadist = PackedByteArray()
+	if meta.has("buildings") and FileAccess.file_exists(dir + "/buildings.bin"):
+		var b: Dictionary = meta.buildings
+		_bld_rec = b.record
+		_bld = FileAccess.get_file_as_bytes(dir + "/buildings.bin").decompress(int(b.count) * _bld_rec, FileAccess.COMPRESSION_GZIP)
+		if _bld.size() == int(b.count) * _bld_rec:
+			building_count = b.count
+			for i in building_count:
+				var o := i * _bld_rec
+				var c := Vector2i(floori((_ox + _bld.decode_float(o) * mpp) / CELL), floori((_oz + _bld.decode_float(o + 4) * mpp) / CELL))
+				if not _bld_cells.has(c):
+					_bld_cells[c] = PackedInt32Array()
+				_bld_cells[c].append(i)
+		else:
+			_bld = PackedByteArray()
 	# A coastal bake marks the sea; check a corner row for it rather than trusting a flag.
 	for i in range(0, w, maxi(1, w / 64)):
 		if _grid[i] & 127 == SEA or _grid[(h - 1) * w + i] & 127 == SEA:
@@ -133,6 +152,22 @@ func load_data(origin_lat: float, origin_lon: float, data_dir: String) -> bool:
 			break
 	loaded = true
 	return true
+
+
+## Buildings whose centre is in a CELL-sized cell.
+func buildings_in_cell(c: Vector2i) -> PackedInt32Array:
+	return _bld_cells.get(c, PackedInt32Array())
+
+
+## One building: {pos (local metres), w (across), l (along the ridge), angle (of the long
+## side, radians from +X towards +Z), h (walls), rise (roof, 0 = flat), kind}.
+func building(i: int) -> Dictionary:
+	var o := i * _bld_rec
+	return {
+		pos = Vector2(_ox + _bld.decode_float(o) * mpp, _oz + _bld.decode_float(o + 4) * mpp),
+		w = _bld.decode_half(o + 8), l = _bld.decode_half(o + 10), angle = _bld.decode_half(o + 12),
+		h = _bld.decode_half(o + 14), rise = _bld.decode_half(o + 16), kind = _bld[o + 18],
+	}
 
 
 func covers(x: float, z: float) -> bool:

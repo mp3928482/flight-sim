@@ -61,7 +61,9 @@ func _build() -> void:
 
 	var col := _column(row, "AIRCRAFT", 1.25)
 	_aircraft = _list(col)
-	_aircraft.item_selected.connect(func(_i: int) -> void: _update_aircraft_info())
+	_aircraft.item_selected.connect(func(_i: int) -> void:
+		_update_aircraft_info()
+		_update_airport_info())
 	_aircraft_info = _info(col)
 
 	col = _column(row, "LOCATION", 0.9)
@@ -200,6 +202,7 @@ func _update_aircraft_info() -> void:
 	_aircraft_info.text = {
 		"trainer": "High wing, fixed gear, 160 hp.\nCruise about 110 kt, stalls at 44 kt.\nForgiving and slow: the one to learn on.",
 		"fast": "Low wing, retractable gear, 300 hp,\nconstant-speed prop.\nCruise about 165 kt, 180 kt flat out.\nRaise the gear with I (or the left stick click).",
+		"seaplane": "The trainer on amphibious floats, 180 hp.\nLands on water or runways: wheels up (I)\nfor water, down for a runway.\nCruise about 100 kt.",
 	}.get(t, Fleet.TYPES[t].name)
 
 
@@ -233,6 +236,13 @@ func _update_airport_info() -> void:
 		var n := int(roundf(fposmod(float(a[5]), 360.0) / 10.0))
 		n = 36 if n == 0 else n
 		rwy = "%02d/%02d" % [n, n + 18 if n <= 18 else n - 18]
+	var water: bool = a.size() > 9 and a[9] == "water"
+	if water:
+		_airport_info.text = "Seaplane base: water lane %s\n%s m long (%s ft), marked with buoys" % [
+			rwy, _thousands(float(a[6])), _thousands(float(a[6]) * 3.28084)]
+		if Fleet.ids[_selected(_aircraft)] != "seaplane":
+			_airport_info.text += "\nNeeds floats: other aircraft start overhead."
+		return
 	_airport_info.text = "Runway %s\n%s m long (%s ft), %s m wide\nElevation %s ft" % [
 		rwy, _thousands(float(a[6])), _thousands(float(a[6]) * 3.28084), int(a[7]),
 		_thousands(float(a[4]) * 3.28084)]

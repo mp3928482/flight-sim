@@ -45,6 +45,7 @@ const HINGE := 0.76   # hinge line of flaps and ailerons, as a fraction of chord
 var low_wing := false
 var prop_blades := 2
 var long_nose := false
+var floats := false
 var paint := Color(0.94, 0.94, 0.92)
 var accent := Color(0.1, 0.2, 0.45)
 var _stations: Array = FUSELAGE
@@ -91,6 +92,8 @@ func _ready() -> void:
 	_build_tail()
 	if not low_wing:
 		_build_struts()
+	if floats:
+		_build_floats()
 	_build_propeller()
 	_build_lights()
 	_build_cockpit()
@@ -484,6 +487,42 @@ func _streamlined(a: Vector3, b: Vector3, thick: float, chord: float, mat: int, 
 	mi.transform = Transform3D(Basis(x * thick, y, z * chord), (a + b) * 0.5)
 	parent.add_child(mi)
 	return mi
+
+
+## Amphibious floats: two long hulls with a V bottom and a step, on struts under the
+## fuselage, with the wheels retracting into them (see Fleet "seaplane").
+func _build_floats() -> void:
+	# [z, half width, deck height, keel height]: bow to stern, with the step at z = 0.3.
+	var stations := [
+		[-3.35, 0.05, -1.56, -1.6], [-3.1, 0.2, -1.47, -1.72], [-2.7, 0.3, -1.41, -1.86],
+		[-2.0, 0.36, -1.38, -1.96], [-0.8, 0.37, -1.37, -1.99], [0.3, 0.37, -1.37, -2.0],
+		[0.32, 0.36, -1.37, -1.9], [1.3, 0.32, -1.39, -1.84], [2.4, 0.22, -1.43, -1.7],
+		[3.35, 0.06, -1.5, -1.54],
+	]
+	var tools := {}
+	for sgn in [-1.0, 1.0]:
+		var x0: float = 1.35 * sgn
+		var rings := []
+		for st in stations:
+			var z: float = st[0]
+			var hw: float = st[1]
+			var top: float = st[2]
+			var keel: float = st[3]
+			var chine := keel + (top - keel) * 0.38
+			rings.append(PackedVector3Array([
+				Vector3(x0 - hw, top, z), Vector3(x0 - hw * 0.6, top + 0.06, z), Vector3(x0 + hw * 0.6, top + 0.06, z),
+				Vector3(x0 + hw, top, z), Vector3(x0 + hw, chine, z), Vector3(x0, keel, z), Vector3(x0 - hw, chine, z)]))
+		_loft(tools, rings, BODY, BODY, Vector3.ZERO, func(p: Vector3) -> int:
+			return ACCENT if p.y > -1.42 else BODY)
+		# Struts: two pairs up to the fuselage, and the water rudder at the stern.
+		for z in [-1.35, 0.55]:
+			_streamlined(Vector3(x0, -1.33, z), Vector3(0.42 * sgn, -0.56, z + 0.1), 0.05, 0.14, METAL, self)
+			_streamlined(Vector3(x0, -1.33, z), Vector3(0.42 * sgn, -0.56, z - 0.55), 0.035, 0.09, METAL, self)
+		_box(self, Vector3(0.03, 0.32, 0.22), Vector3(x0, -1.62, 3.42), DARK)
+	# Spreader bars between the floats.
+	for z in [-1.35, 0.55]:
+		_streamlined(Vector3(-1.3, -1.36, z), Vector3(1.3, -1.36, z), 0.04, 0.1, METAL, self)
+	_commit(tools, self, "Floats")
 
 
 func _build_propeller() -> void:

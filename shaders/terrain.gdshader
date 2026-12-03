@@ -20,6 +20,21 @@ uniform float snow_height = 560.0;   // snow line
 uniform bool use_cover = false;
 uniform float dryness = 0.0;  // 0 = lush alpine grass, 1 = sunburnt
 
+// Aerial photos (see Imagery): three nested wrap-around windows, finest first.
+// photo_rect = window corner and size in local metres; photo_wrap = where the window's
+// corner sits in the wrapped texture; photo_offset = the floating origin offset.
+uniform bool photo_on = false;
+uniform sampler2D photo0 : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D photo1 : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D photo2 : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform vec4 photo_rect0 = vec4(0.0, 0.0, 1.0, 1.0);
+uniform vec4 photo_rect1 = vec4(0.0, 0.0, 1.0, 1.0);
+uniform vec4 photo_rect2 = vec4(0.0, 0.0, 1.0, 1.0);
+uniform vec2 photo_wrap0;
+uniform vec2 photo_wrap1;
+uniform vec2 photo_wrap2;
+uniform vec2 photo_offset;
+
 varying vec3 wpos;
 varying vec3 wnrm;
 varying vec4 cover;
@@ -90,6 +105,19 @@ vec3 town(vec2 p, float dist) {
 	return mix(col, vec3(0.4, 0.37, 0.31), clamp(fw * 1.5 - 0.2, 0.0, 1.0));
 }
 
+// One photo level at local position p: rgb, and a = how much of it to use.
+vec4 photo_level(sampler2D tex, vec4 rect, vec2 wrap, vec2 p) {
+	vec2 rel = (p - rect.xy) / rect.zw;
+	vec2 edge = min(rel, 1.0 - rel);
+	float fade = smoothstep(0.0, 0.1, min(edge.x, edge.y));
+	vec2 uv = rel + wrap;
+	// Gradients from the unwrapped coordinates, so the wrap seam doesn't pick a tiny mip.
+	vec4 c = textureGrad(tex, fract(uv), dFdx(uv), dFdy(uv));
+	// Missing tiles are transparent black; un-darken mipmaps that mix them in.
+	c.rgb /= max(c.a, 0.004);
+	return vec4(c.rgb, smoothstep(0.55, 0.95, c.a) * fade);
+}
+
 void fragment() {
 	vec2 p = wpos.xz;
 	float d_fine = texture(detail, p / 31.0).r;
@@ -155,9 +183,24 @@ void fragment() {
 	vec3 river = vec3(0.07, 0.19, 0.2) * (0.9 + 0.2 * d_fine);
 	col = mix(col, river, cover.g);
 
+	// Aerial photos over the top, finest level wherever it has data.
+	float photo = 0.0;
+	if (photo_on) {
+		vec2 lp = p + photo_offset;
+		vec4 c2 = photo_level(photo2, photo_rect2, photo_wrap2, lp);
+		vec4 c1 = photo_level(photo1, photo_rect1, photo_wrap1, lp);
+		vec4 c0 = photo_level(photo0, photo_rect0, photo_wrap0, lp);
+		vec3 pc = mix(mix(c2.rgb, c1.rgb, c1.a), c0.rgb, c0.a);
+		photo = max(max(c0.a, c1.a), c2.a);
+		// A touch more contrast: the photos are a little hazy next to lit 3D shading.
+		pc = clamp((pc - 0.5) * 1.08 + 0.47, 0.0, 1.0);
+		col = mix(col, pc, photo);
+	}
+
 	ALBEDO = pow(col * d_near, vec3(2.2));
 	ROUGHNESS = mix(mix(0.95, 0.5, max(snow, cover.a * 0.6)), 0.12, cover.g);
 	SPECULAR = 0.3;
 	NORMAL_MAP = texture(detail_normal, p / 23.0).rgb;
-	NORMAL_MAP_DEPTH = mix(0.9, 0.0, smoothstep(80.0, 700.0, length(VERTEX))) * (1.0 - 0.5 * COLOR.r) * (1.0 - cover.g);
+	ROUGHNESS = mix(ROUGHNESS, 0.92, photo);
+	NORMAL_MAP_DEPTH = mix(0.9, 0.0, smoothstep(80.0, 700.0, length(VERTEX))) * (1.0 - 0.5 * COLOR.r) * (1.0 - cover.g) * (1.0 - 0.6 * photo);
 }

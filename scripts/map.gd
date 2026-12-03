@@ -154,6 +154,9 @@ func _draw() -> void:
 	if lc and lc.loaded:
 		draw_string(_font, r.position + Vector2(0, r.size.y - 14), lc.attribution,
 			HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 12, 12, Color(1, 1, 1, 0.6))
+	if world and "imagery" in world and world.imagery and world.imagery.enabled:
+		draw_string(_font, r.position + Vector2(0, r.size.y - 27), world.imagery.credit,
+			HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 12, 12, Color(1, 1, 1, 0.6))
 
 
 func _draw_view() -> void:

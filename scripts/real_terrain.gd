@@ -2,8 +2,8 @@ extends Node3D
 ## Streams real-world terrain around the aircraft, at whichever location is chosen
 ## (see Locations and data/locations/). The exports below are the Bernese Oberland
 ## defaults; a location's location.json overrides them at start-up.
-##  - alps: Interlaken (LSMI) and Meiringen (LSMM), Lakes Thun and Brienz, the Jungfrau.
-##  - usvi: St. Thomas (TIST), Beef Island (TUPJ), Virgin Gorda (TUPW), St. Croix (TISX).
+##  - alps: Interlaken (LSMI), Meiringen, Bern, Saanen, Reichenbach, the lakes, the Jungfrau.
+##  - usvi: St. Thomas (TIST) and the islands around, with seaplane bases in the harbours.
 ##
 ## How it works:
 ##  - Elevation comes from Dem (public AWS terrain tiles, cached on disk).
@@ -13,10 +13,13 @@ extends Node3D
 ##  - Collision is a 2 km heightmap patch that follows the aircraft, plus a fixed slab
 ##    under the airfield so the runway is always solid.
 ##  - Land cover (forests, fields, towns, rivers, rock, glaciers), roads and railways come
-##    from OpenStreetMap, baked into data/osm/ by tools/osm_bake.py (see LandCover).
+##    from OpenStreetMap, baked into each location's osm/ folder by tools/osm_bake.py (see LandCover).
 ##    Outside that area, land cover falls back to a procedural guess.
-##  - Trees, houses and road surfaces are built in 1 km cells near the aircraft. Further
-##    out, forests and towns are painted into the ground shader.
+##  - Aerial photos, where the location has a source, are the ground texture (Imagery).
+##  - Trees, real buildings (OpenStreetMap footprints, see Buildings) and road surfaces are
+##    built in 1 km cells near the aircraft. Further out, forests and towns are painted into
+##    the ground shader (and the photos show them).
+##  - Seaplane bases: water lanes marked with buoys (airports of kind "water").
 ##  - Coasts and islands: an ocean surface at sea level, with the coastline taken from
 ##    the OSM land/sea mask (the elevation data alone is too coarse at the shore).
 ##    The sea surface is solid: touch it and you've ditched.
@@ -29,7 +32,8 @@ extends Node3D
 @export var origin_lat := 46.6766
 @export var origin_lon := 7.8791
 ## Airports: [name, ICAO, latitude, longitude, elevation m, runway true heading (from the
-## +Z end), runway length m, runway width m]. The first is home: where you start.
+## +Z end), runway length m, runway width m, runway numbers, kind]. The first is home:
+## where you start. Kind "water" is a seaplane base: a water lane marked with buoys.
 @export var airport_list: Array = [
 	["Interlaken", "LSMI", 46.6766, 7.8791, 571.0, 58.0, 1200.0, 30.0],
 	["Meiringen", "LSMM", 46.74234, 8.10891, 577.0, 96.6, 2000.0, 40.0],
@@ -108,6 +112,9 @@ var _ocean: MeshInstance3D
 var _keepout := []            # [Vector2 centre, radius]: no trees or houses (landmarks)
 var _landmarks_pending := []  # [kind, name, Vector2 local, facing °] waiting for their ground
 var _sea_body: StaticBody3D
+var imagery: Imagery
+var _imagery_spec := {}
+var _location_id := "alps"
 
 
 ## True when everything wanted around the camera is built.
@@ -117,6 +124,7 @@ func is_settled() -> bool:
 
 func _ready() -> void:
 	add_to_group("world")
+	add_to_group("night_aware")
 	_aircraft = get_node(aircraft_path)
 	_camera = get_node(camera_path)
 	_start_ms = Time.get_ticks_msec()
@@ -160,6 +168,11 @@ func _ready() -> void:
 	_material.set_shader_parameter("rock_height", rock_height)
 	_material.set_shader_parameter("snow_height", snow_height)
 	_material.set_shader_parameter("use_cover", true)
+	if not _imagery_spec.is_empty():
+		imagery = Imagery.new()
+		imagery.name = "Imagery"
+		add_child(imagery)
+		imagery.setup(_imagery_spec, dem, _material, _location_id)
 	_road_material = ShaderMaterial.new()
 	_road_material.shader = preload("res://shaders/road.gdshader")
 	_road_material.set_shader_parameter("grain", Scenery.noise_texture(0.05, 3, false))
@@ -200,9 +213,15 @@ func _build_airports() -> void:
 		ap.heading = spec[5]
 		ap.length = spec[6]
 		ap.width = spec[7]
+		ap.water = spec.size() > 9 and spec[9] == "water"
+		ap.runways = spec[8] if spec.size() > 8 else ""
 		ap.cos_h = cos(deg_to_rad(ap.heading))
 		ap.sin_h = sin(deg_to_rad(ap.heading))
 		_airports.append(ap)
+		if ap.water:
+			ap.transform = Transform3D(Basis(Vector3.UP, -deg_to_rad(ap.heading)), Vector3(ap.center.x, ap.elevation, ap.center.y))
+			_build_water_lane(ap)
+			continue
 
 		var field := Airfield.new()
 		field.name = ap.name.validate_node_name()
@@ -228,24 +247,84 @@ func _build_airports() -> void:
 	_air_spawn_abs = _airports[0].transform * Transform3D(Basis.IDENTITY, Vector3(0, 600, 400))
 
 
+## A seaplane base: buoys marking the corners and edges of the water lane.
+func _build_water_lane(ap: Airport) -> void:
+	var root := Node3D.new()
+	root.name = ap.name.validate_node_name()
+	root.transform = ap.transform
+	add_child(root)
+	var mesh := SphereMesh.new()
+	mesh.radius = 0.5
+	mesh.height = 0.8
+	mesh.radial_segments = 10
+	mesh.rings = 5
+	var xf: Array[Transform3D] = []
+	var cols: Array[Color] = []
+	var n := maxi(int(ap.length / 250.0), 2)
+	for k in n + 1:
+		var z := -ap.length * 0.5 + ap.length * k / n
+		for x in [-ap.width * 0.5, ap.width * 0.5]:
+			xf.append(Transform3D(Basis.IDENTITY, Vector3(x, 0.1, z)))
+			cols.append(Color(1.0, 0.55, 0.05) if k == 0 or k == n else Color(1.0, 0.85, 0.1))
+	var mm := Scenery.multimesh("Buoys", mesh, xf, cols)
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://shaders/boat.gdshader")
+	mat.set_shader_parameter("use_instance_color", true)
+	mat.set_shader_parameter("motion", 0.6)
+	mesh.material = mat
+	root.add_child(mm)
+
+
+## Water surface height under a point (local metres): sea level over the sea, the lake
+## level over a lake, NAN on land. For seaplane floats.
+func water_level(x: float, z: float) -> float:
+	var h := terrain_height(x, z)
+	for lake in _lake_rects:
+		if (lake[1] as Rect2).has_point(Vector2(x, z)) and h < float(lake[0]) - 0.05:
+			return lake[0]
+	if sea and h < -0.05:
+		return 0.0
+	return NAN
+
+
+## Dusk and night (from TimeOfDay): lights come on in some of the buildings' windows.
+var _night := 0.0
+
+func set_night(amount: float) -> void:
+	_night = amount
+	Buildings.set_night(amount)
+
+
 ## Airports for the map and the autopilot. pos is in local metres (add origin_offset to
 ## a world position to compare).
 func airports() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for ap in _airports:
 		out.append({name = ap.name, icao = ap.icao, pos = ap.center, elevation = ap.elevation,
-			heading = ap.heading, length = ap.length, width = ap.width})
+			heading = ap.heading, length = ap.length, width = ap.width, water = ap.water,
+			runways = ap.runways})
 	return out
 
 
 func _update_spawns() -> void:
-	# R puts you on the runway of the nearest airport.
+	# R puts you on the runway of the nearest airport (or seaplane base, on floats).
 	var p := _aircraft.global_position + origin_offset
-	var best: Airport = _airports[0]
+	var best: Airport = null
+	if not _ready_to_fly or _aircraft._pending_reset >= 0:
+		# Not placed yet: start at home (the aircraft is still wherever it was put before it
+		# knew its type).
+		p = Vector3(_airports[0].center.x, 0.0, _airports[0].center.y)
 	for ap in _airports:
-		if Vector2(p.x, p.z).distance_to(ap.center) < Vector2(p.x, p.z).distance_to(best.center):
+		if ap.water and not _aircraft.floats:
+			continue
+		if best == null or Vector2(p.x, p.z).distance_to(ap.center) < Vector2(p.x, p.z).distance_to(best.center):
 			best = ap
-	var runway := best.transform * Transform3D(Basis.IDENTITY, Vector3(0, 1.2, best.length * 0.5 - 40.0))
+	if best == null:
+		best = _airports[0]
+	var on_water := best.water and _aircraft.floats
+	_aircraft.spawn_on_water = on_water
+	var runway := best.transform * Transform3D(Basis.IDENTITY,
+		Vector3(0, _aircraft.spawn_height(on_water), best.length * 0.5 - 40.0))
 	var shift := Transform3D(Basis.IDENTITY, -origin_offset)
 	_aircraft.runway_spawn = shift * runway
 	_aircraft.air_spawn = shift * _air_spawn_abs
@@ -325,6 +404,8 @@ func _apply_location() -> void:
 	prevailing_wind = float(locs.get_value("wind_from", prevailing_wind))
 	dryness = locs.get_value("dryness", dryness)
 	location_name = locs.display_name()
+	_location_id = locs.id
+	_imagery_spec = locs.get_value("imagery", {})
 	# Start at the chosen airport: it becomes home (first in the list, and the origin).
 	var idx: int = clampi(locs.start_airport, 0, airport_list.size() - 1)
 	if idx > 0:
@@ -359,6 +440,7 @@ func _physics_process(_delta: float) -> void:
 		_aircraft.origin_offset = origin_offset
 		_aircraft.reset_physics_interpolation()
 		_camera.global_position -= s
+		_material.set_shader_parameter("photo_offset", Vector2(origin_offset.x, origin_offset.z))
 		_update_spawns()
 	if _sea_body:
 		var a := _aircraft.global_position + origin_offset
@@ -377,6 +459,9 @@ func _process(delta: float) -> void:
 			var cam := _camera_abs()
 			_ocean.position = Vector3(snappedf(cam.x, 1000.0), 0.0, snappedf(cam.z, 1000.0))
 		_build_landmarks()
+		if imagery:
+			var cam := _camera_abs()
+			imagery.update(Vector2(cam.x, cam.z), origin_offset)
 		_update_scenery()  # first, so nearby trees and houses aren't stuck behind distant terrain
 		_update_chunks()
 		_update_collision()
@@ -388,6 +473,10 @@ func _check_ready(delta: float) -> void:
 		and dem.rect_ready(dem.coarse_zoom, -view_distance, -view_distance, view_distance, view_distance)
 	var near_built := _chunks.size() > 30 and _collision_complete
 	if (data_ok and near_built) or waited > 40.0:
+		if _airports[0].water and not _aircraft.floats and not _aircraft.start_in_air:
+			_aircraft.start_in_air = true  # a seaplane base, and no floats: start overhead
+			_aircraft.notice.emit("%s is a seaplane base: starting overhead" % _airports[0].name)
+		_update_spawns()  # (at home, now that the aircraft knows what it is)
 		_ready_to_fly = true
 		_aircraft.freeze = false
 		_aircraft._pending_reset = 1 if _aircraft.start_in_air else 0
@@ -735,6 +824,8 @@ func _scenery_done(cell: Vector2i, x0: float, z0: float, data: Dictionary) -> vo
 		var cols: Array[Color] = data[spec[0]][1]
 		if not xf.is_empty():
 			root.add_child(Scenery.multimesh(spec[0], spec[1], xf, cols))
+	if not data.buildings.is_empty():
+		root.add_child(Buildings.multimesh(houses, data.buildings))
 	var roads: Array = data.roads
 	if not roads.is_empty():
 		var mesh := ArrayMesh.new()
@@ -832,6 +923,11 @@ func _scenery_data(x0: float, z0: float, size: float, attempts: int, seed: int, 
 		place.call("barns", x + side.x, z + side.z, yaw + PI / 2.0, Vector3.ONE,
 			Color(0.62, 0.2, 0.14) if rng.randf() < 0.5 else Color(0.55, 0.55, 0.52))
 
+	out.buildings = []
+	if osm and lc.building_count > 0:
+		_place_buildings(out.buildings, x0, z0, size, s)
+		return out
+
 	if osm:
 		# Houses on a jittered grid through residential areas, lined up with the nearest
 		# road; sheds on industrial land; a farmhouse and barn on each farmyard.
@@ -891,6 +987,40 @@ func _scenery_data(x0: float, z0: float, size: float, attempts: int, seed: int, 
 						continue  # not in the lake
 					house.call(p.x, p.z, atan2(street[1].x, street[1].z) + (0.0 if side < 0.0 else PI))
 	return out
+
+
+## Real buildings from OpenStreetMap whose centres fall in this cell. Each sits on the
+## lowest corner of its footprint, with its walls reaching down into slopes. Worker thread.
+func _place_buildings(items: Array, x0: float, z0: float, size: float, s: Sampler) -> void:
+	var lc := s.lc
+	var tints: Array = Buildings.STYLES.get(houses, Buildings.STYLES.alpine).walls
+	for id in lc.buildings_in_cell(Vector2i(floori((x0 + 1.0) / LandCover.CELL), floori((z0 + 1.0) / LandCover.CELL))):
+		var b := lc.building(id)
+		var c: Vector2 = b.pos
+		if s.airfield_distance(c.x, c.y, 50.0, 60.0) < 1.0 or s.in_keepout(c.x, c.y):
+			continue
+		var ang: float = b.angle
+		var bl: float = b.l
+		var bw: float = b.w
+		var along := Vector2(cos(ang), sin(ang)) * (bl * 0.5)
+		var across := Vector2(-sin(ang), cos(ang)) * (bw * 0.5)
+		var lo := INF
+		var hi := -INF
+		for p in [c, c + along + across, c + along - across, c - along + across, c - along - across]:
+			var h := s.height(p.x, p.y)
+			lo = minf(lo, h)
+			hi = maxf(hi, h)
+		if s.sea and lo < 0.2 and s.height(c.x, c.y) < 0.4:
+			continue  # (a jetty or boathouse over the water)
+		var walls: float = b.h + (hi - lo)
+		var rng := hash(id) % 997
+		var col: Color = tints[rng % tints.size()]
+		if b.kind == 3 or b.kind == 6:
+			col = col.lerp(Color(0.62, 0.62, 0.6), 0.6)  # industrial and sheds: grey
+		var windows: bool = b.kind != 3 and b.kind != 6 and b.kind != 4
+		col.a = ((rng / 7) % 4 + (8 if windows else 0)) / 255.0
+		var xf := Transform3D(Basis(Vector3.UP, PI / 2.0 - ang), Vector3(c.x - x0, lo, c.y - z0))
+		items.append([xf, col, Vector4(b.w, b.l, walls, b.rise)])
 
 
 ## Sailboats and catamarans: moored in sheltered bays with their bows into the wind, and
@@ -1210,6 +1340,8 @@ func _sampler(x0: float, z0: float, x1: float, z1: float, fine: bool) -> Sampler
 class Airport:
 	var name := ""
 	var icao := ""
+	var water := false  # a seaplane base
+	var runways := ""   # "10/28": the names of the two ends (optional)
 	var center := Vector2.ZERO  # local metres
 	var elevation := 0.0
 	var heading := 0.0
@@ -1261,8 +1393,15 @@ class Sampler:
 	func airfield_distance(x: float, z: float, margin_x: float, margin_z: float) -> float:
 		var d := INF
 		for ap in airports:
-			d = minf(d, ap.distance(x, z, margin_x, margin_z))
+			if not ap.water:
+				d = minf(d, ap.distance(x, z, margin_x, margin_z))
 		return d
+
+	func in_keepout(x: float, z: float) -> bool:
+		for k in keepout:
+			if Vector2(x, z).distance_to(k[0]) < k[1]:
+				return true
+		return false
 
 	## Approach and departure paths, and landmarks: no trees or houses here.
 	func in_corridor(x: float, z: float) -> bool:
@@ -1285,7 +1424,8 @@ class Sampler:
 				# The lake surface in the data is flat but noisy; carve a bed under the water.
 				h = lerpf(h, lv - 4.0, smoothstep(lv + 2.5, lv + 0.6, h))
 		for ap in airports:
-			h = lerpf(ap.elevation, h, smoothstep(0.0, 500.0, ap.distance(x, z, 120.0, 300.0)))
+			if not ap.water:
+				h = lerpf(ap.elevation, h, smoothstep(0.0, 500.0, ap.distance(x, z, 120.0, 300.0)))
 		if sea and lc.has_sea and lc.covers(x, z):
 			# The coastline comes from OSM: keep land above the water and the sea below it.
 			var f := lc.land_fraction(x, z)

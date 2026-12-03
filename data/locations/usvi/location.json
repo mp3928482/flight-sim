@@ -5,7 +5,12 @@
 		["St. Thomas", "TIST", 18.3373, -64.97334, 7.0, 87.4, 2134.0, 46.0, "10/28"],
 		["Beef Island", "TUPJ", 18.44559, -64.54153, 4.6, 60.5, 1390.0, 30.0, "07/25"],
 		["Virgin Gorda", "TUPW", 18.44646, -64.42792, 2.7, 15.1, 930.0, 23.0, "03/21"],
-		["St. Croix", "TISX", 17.7015, -64.80192, 22.6, 83.9, 3044.0, 46.0, "10/28"]
+		["St. Croix", "TISX", 17.7015, -64.80192, 22.6, 83.9, 3044.0, 46.0, "10/28"],
+		["Anegada", "TUPA", 18.72764, -64.3288, 3.0, 73.9, 815.0, 18.0, "09/27"],
+		["Culebra", "TJCP", 18.31296, -65.30384, 3.7, 121.4, 787.0, 18.0, "13/31"],
+		["Vieques", "TJVQ", 18.13482, -65.49364, 15.0, 76.6, 1304.0, 23.0, "09/27"],
+		["Charlotte Amalie Seaplane Base", "VI22", 18.33642, -64.9299, 0.0, 95.0, 1400.0, 60.0, "09/27", "water"],
+		["Christiansted Seaplane Base", "VI32", 17.75132, -64.705, 0.0, 90.0, 1200.0, 60.0, "09/27", "water"]
 	],
 	"lakes": [],
 	"sea": true,
@@ -23,5 +28,6 @@
 	],
 	"dryness": 0.55,
 	"shore_color": [0.86, 0.80, 0.64],
-	"map_heights": [200.0, 9000.0, 9999.0]
+	"map_heights": [200.0, 9000.0, 9999.0],
+	"imagery": {"url": "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}", "zoom": 16, "credit": "Aerial imagery: USGS The National Map"}
 }

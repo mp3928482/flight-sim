@@ -1,9 +1,12 @@
 # Flight Sim Starter (Godot 4.7)
 
-A small but real flight sim: two 6-DOF light aircraft (a Cessna 172-class trainer and a
-Bonanza-class fast single) with engine and propeller models, wind and turbulence, raycast landing gear, streamed real-world terrain with
-OpenStreetMap land cover in two locations (the Swiss Alps and the Virgin Islands), lit airports,
-day/dusk/night, an autopilot, a moving map, a detailed working cockpit, a chase camera, and a HUD.
+A small but real flight sim: three 6-DOF light aircraft (a Cessna 172-class trainer, a
+Bonanza-class fast single, and the trainer on amphibious floats) with engine and propeller
+models, wind and turbulence, raycast landing gear and float hydrodynamics, streamed real-world
+terrain draped in aerial photos, with OpenStreetMap land cover and real buildings, in two
+locations (the Swiss Alps and the Virgin Islands), lit airports and seaplane bases,
+day/dusk/night, an autopilot that flies approaches, an autothrottle, a moving map, a detailed
+working cockpit, a chase camera, and a HUD.
 
 ## Start menu
 
@@ -17,17 +20,17 @@ straight from the cockpit.)
 ## Aircraft
 
 Press **Y** to switch aircraft (the flight restarts; your choice is remembered, and
-`godot --path . -- --aircraft=fast` picks one for a single run). Both are defined in
+`godot --path . -- --aircraft=fast` picks one for a single run). All three are defined in
 `scripts/fleet.gd` as overrides of the flight model and the 3D model.
 
-| | Trainer | Fast single |
-|---|---|---|
-| Layout | high wing with struts, fixed gear in fairings | low wing with dihedral, retractable gear, long nose |
-| Engine | 160 hp, fixed-pitch 2-blade prop | 300 hp, constant-speed 3-blade prop (2,700 rpm takeoff, 2,500 cruise) |
-| Weight | 1,000 kg | 1,550 kg |
-| Cruise (75% power, low level) | about 110 kt | about 160 kt, 180 kt flat out |
-| Climb | about 700 fpm at 75 kt | about 1,200 fpm at 120 kt |
-| Stall (clean / full flap) | 44 / 33 kt | 62 / 52 kt |
+| | Trainer | Fast single | Amphibian (`seaplane`) |
+|---|---|---|---|
+| Layout | high wing with struts, fixed gear in fairings | low wing with dihedral, retractable gear, long nose | the trainer on two floats, with wheels that retract into them |
+| Engine | 160 hp, fixed-pitch 2-blade prop | 300 hp, constant-speed 3-blade prop (2,700 rpm takeoff, 2,500 cruise) | 180 hp, fixed-pitch 2-blade prop |
+| Weight | 1,000 kg | 1,550 kg | 1,180 kg |
+| Cruise (75% power, low level) | about 110 kt | about 160 kt, 180 kt flat out | about 100 kt |
+| Climb | about 700 fpm at 75 kt | about 1,200 fpm at 120 kt | about 650 fpm at 75 kt |
+| Stall (clean / full flap) | 44 / 33 kt | 62 / 52 kt | 48 / 36 kt |
 
 **Flying the fast single:** rotate at about 70 kt and raise the gear (**I**, or the left stick
 click) once you're climbing away. It takes 6 seconds to come up and adds a lot of drag while
@@ -37,6 +40,16 @@ retract on the ground. Land with it up and you'll slide in on your belly. The HU
 UP / moving / DOWN, the annunciator panel shows a green GEAR DN light, and the gear handle on
 the panel (left of the throttle) moves with it. The airspeed dial is marked for each aircraft.
 
+**Flying the amphibian:** it floats, taxis, takes off and lands on the sea and on lakes, and on
+runways too. On the water the floats sit about 30–40 cm deep. Give it full power with a little back
+stick: the floats plough through the "hump" at around 15 kt, then rise onto the step, and it
+lifts off at 55–65 kt. Water rudders at the float sterns steer it when slow (Q/E). The wheels
+go **up for water** and **down for runways** (I): land on the water with the wheels down and
+they dig in and flip you over (the gear horn stays quiet, since wheels up is right for the
+water). Start it at a seaplane base from the menu, or land at one. Its floats are modelled as
+eight points along the keels, each with buoyancy, damping, planing lift and water drag
+(`_apply_floats` in `aircraft.gd`); on land, with the wheels up, the keels act as skids.
+
 ## Worlds
 
 **Real-world locations (`scenes/main.tscn`)**: press **O** to switch between them. The game
@@ -44,19 +57,28 @@ remembers the last one you flew (in `user://settings.cfg`); `godot --path . -- -
 picks one for a single run. Each location is a folder in `data/locations/` with a
 `location.json` (airports, lakes, sea, prevailing wind, look) and its own OpenStreetMap bake.
 
-**Virgin Islands (`usvi`)**: St. Thomas, St. John, the British Virgin Islands and St. Croix.
+**Virgin Islands (`usvi`)**: St. Thomas, St. John, the British Virgin Islands, Anegada, St. Croix,
+and Culebra and Vieques (Puerto Rico).
 - **Home field:** Cyril E. King, St. Thomas (TIST, runway 10/28, 2,134 m, elevation 7 m). The
   runway runs along the shore, with Charlotte Amalie on the hills to the east.
 - **Other airports:** Beef Island, Tortola (TUPJ, 07/25, 45 km east), Virgin Gorda (TUPW, 03/21,
-  a short 930 m strip), and St. Croix (TISX, 10/28, 3,044 m, 70 km south across open water).
-  All four are placed from their OpenStreetMap runways.
+  a short 930 m strip), Anegada (TUPA, 09/27, 815 m on the flat coral island 70 km north-east),
+  St. Croix (TISX, 10/28, 3,044 m, 70 km south across open water), Culebra (TJCP, 13/31, a
+  787 m strip with a hill on the approach) and Vieques (TJVQ, 09/27). All are placed from
+  their OpenStreetMap runways.
+- **Seaplane bases:** Charlotte Amalie harbour (VI22, lane 09/27, 1,400 m) and Christiansted
+  harbour (VI32, lane 09/27, 1,200 m, inside the reef). The water lanes are marked with
+  buoys and kept clear of moored boats. Only the amphibian can start or land there: other
+  aircraft picked at a seaplane base start overhead.
 - **The sea:** an ocean surface at sea level, turquoise over the sandy shallows and dark blue
   offshore (shaded from the water depth behind it), with foam at the shore. The coastline comes
   from OpenStreetMap; the elevation tiles are flat at 0 m over most of this sea, so the sea floor
   is made up from distance to the shore. Touch the water and you've ditched: R or T to go again.
-- **Look:** dry scrub forest on the hills, sunburnt grass, sandy beaches, coconut palms along
-  the shore and in town (curved, ringed trunks, feathery fronds, coconuts), and pastel houses
-  with red and white roofs.
+- **Look:** aerial photos over the US islands (USGS, public domain; the British islands have
+  none, so they keep the painted ground), dry scrub forest on the hills, sunburnt grass, sandy
+  beaches, coconut palms along the shore and in town (curved, ringed trunks, feathery fronds,
+  coconuts), and about 68,000 real buildings from OpenStreetMap in pastel colours, mostly with
+  flat concrete roofs.
 - **Boats:** sloops and charter catamarans moored in the sheltered bays with their bows into
   the trade wind, and yachts sailing offshore on a reach, heeled to leeward. They all rock on
   the swell.
@@ -72,9 +94,12 @@ picks one for a single run. Each location is a folder in `data/locations/` with 
   Jungfrau on the skyline.
 - **Home field:** the old Interlaken military airfield (LSMI, runway 06/24, elevation 571 m /
   1,873 ft). Taking off on 06 heads up the valley towards Lake Brienz.
-- **Second airport:** Meiringen air base (LSMM, runway 10/28, 2,000 m, elevation 577 m / 1,893 ft),
-  18 km away at the far end of Lake Brienz, placed from its OpenStreetMap runway. Fly up the lake
-  to get there. R puts you on the runway of whichever airport is nearer.
+- **Other airports:** Meiringen air base (LSMM, runway 10/28, 2,000 m, elevation 577 m / 1,893 ft),
+  18 km away at the far end of Lake Brienz (fly up the lake to get there); Reichenbach (LSGR,
+  03/21, an 898 m strip in the Kander valley south of Lake Thun); Bern-Belp (LSZB, 14/32,
+  1,730 m, 40 km north-west down the Aare valley); and Saanen near Gstaad (LSGK, 08/26, 1,400 m,
+  elevation 1,000 m, 50 km west over the mountains). All are placed from their OpenStreetMap
+  runways. R puts you on the runway of whichever airport is nearest.
 - **Elevation data:** the free [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/)
   dataset, about 13 m resolution near you and 52 m far away. Tiles are cached in
   `~/.local/share/godot/app_userdata/Flight Sim Starter/dem_cache`, so only the first visit to
@@ -86,35 +111,61 @@ picks one for a single run. Each location is a folder in `data/locations/` with 
 - **Collision:** a heightmap patch follows the aircraft, and a solid slab sits under the airfield.
 - **Land cover:** forests, meadows, farmland, towns, industrial areas, rivers, ponds, rock, scree
   and glaciers come from OpenStreetMap and are painted into the ground at any distance.
+- **Aerial photos:** swisstopo's SWISSIMAGE is the ground texture, streamed around you (see
+  below).
 - **Scenery:** within 4 km, trees grow in the real forests (plus lone trees in meadows and
-  gardens), houses line the real streets of each town, sheds sit on industrial land, and each
-  farmyard gets a farmhouse and barn. Roads and railways are drawn as strips draped over the
-  ground: motorways with edge lines, main roads with dashed centre lines, and railways with
-  rails and sleepers. Bridges run straight between their ends; tunnels are left out.
-- **OpenStreetMap data:** baked into `data/locations/alps/osm/` (3.5 MB) by `tools/osm_bake.py`, so the game
-  needs no network for it. It covers 56 × 38 km from Thun to Meiringen and the Jungfrau.
-  Outside that, land cover falls back to a procedural guess. Map data © OpenStreetMap
-  contributors, available under the [Open Database License](https://www.openstreetmap.org/copyright).
+  gardens), and the real buildings stand where they are: about 309,000 of them from
+  OpenStreetMap, from Bern's old town to the hay barns on the alpine pastures, each with its
+  footprint, height and roof (gabled houses and farms, flat-roofed blocks and sheds), windows,
+  and lights in some of them at dusk and night. Roads and railways are drawn as strips draped
+  over the ground: motorways with edge lines, main roads with dashed centre lines, and railways
+  with rails and sleepers. Bridges run straight between their ends; tunnels are left out.
+- **OpenStreetMap data:** baked into `data/locations/alps/osm/` (16 MB) by `tools/osm_bake.py`,
+  so the game needs no network for it. It covers 88 × 67 km, from Bern to Meiringen and from
+  Saanen to the Jungfrau. Outside that, land cover falls back to a procedural guess. Map data ©
+  OpenStreetMap contributors, available under the
+  [Open Database License](https://www.openstreetmap.org/copyright).
 - **Floating origin:** every 2 km the world shifts back under the aircraft, so you can fly
   anywhere in the region without 32-bit precision jitter. Altitude is never shifted, so `y` is
   always metres above sea level.
 
+**Aerial photos** (`scripts/imagery.gd`): where a location has an imagery source, real photos
+are the ground texture. Tiles stream from the web (Web Mercator, like a slippy map) and are
+cached in `user://imagery_cache`, in three nested windows that follow you: about 3 km across at
+1.6 m per pixel, 13 km at 6.6 m, and 55 km at 26 m. Each window is a wrap-around texture, so
+as you fly only the new row of tiles is fetched. The terrain shader blends the finest window
+that has a photo over the painted ground, with the painted detail still adding grain close up.
+Where the service has no photo (outside its country), the painted ground shows instead.
+**F2** turns the photos off and on (remembered). Sources: swisstopo SWISSIMAGE for the Alps
+(© swisstopo, free to use), and the USGS National Map for the US Virgin Islands and Puerto
+Rico (public domain). The credit shows on the map.
+
+**Real buildings:** the bake fits each OpenStreetMap building footprint with the smallest
+rectangle around it (kept to the real floor area), and takes its height from `height` or
+`building:levels` (or a default for its kind) and its roof from `roof:shape` (gabled, or flat
+for big and commercial buildings). Every building is an instance of one unit mesh, stretched
+to its size in `shaders/building.gdshader`, so a whole town is one draw call. Each one sits on
+the lowest corner of its footprint, with its walls going down into the slope.
+
 **Adding a location:** make a folder `data/locations/<id>/` with a `location.json` (copy one of
 the others; every key is described at the top of `scripts/locations.gd`), then bake the
 OpenStreetMap data for the area into its `osm/` folder. Get the data from a
-[Geofabrik](https://download.geofabrik.de/) extract, or for a small area straight from the
-Overpass API (that's how the Virgin Islands were fetched):
+[Geofabrik](https://download.geofabrik.de/) extract (or, for a small area, the Overpass API):
 ```
 curl -LO https://download.geofabrik.de/europe/switzerland-latest.osm.pbf
 uv run --with osmium --with numpy --with pillow tools/osm_bake.py switzerland-latest.osm.pbf \
-    --bbox 46.50,7.55,46.84,8.28 --out data/locations/alps/osm
-uv run --with osmium --with numpy --with pillow --with scipy tools/osm_bake.py usvi.osm \
-    --bbox 17.62,-65.15,18.52,-64.25 --zoom 13 --coast --no-rivers --min-peak 150 \
+    --bbox 46.38,7.15,46.98,8.30 --out data/locations/alps/osm
+curl -LO https://download.geofabrik.de/central-america-latest.osm.pbf
+uv run --with osmium --with numpy --with pillow --with scipy tools/osm_bake.py central-america-latest.osm.pbf \
+    --bbox 17.62,-65.62,18.80,-64.25 --zoom 13 --coast --no-rivers --min-peak 150 --flat-roofs \
     --out data/locations/usvi/osm
 ```
-`--coast` builds the land/sea mask from the coastline, for islands and coasts. The bake prints
-every runway it finds (centre, true heading, length), which is what goes in `airports`. If you
-export the game, add `data/*` to the export preset's non-resource files.
+`--coast` builds the land/sea mask from the coastline, for islands and coasts; `--flat-roofs`
+gives buildings flat roofs unless OpenStreetMap says otherwise. The bake prints every runway it
+finds (centre, true heading, length), which is what goes in `airports`. A seaplane base is an
+airport with `"water"` as its tenth field: a lane in open water, with its "runway" heading,
+length and width. For aerial photos, add an `imagery` entry with a tile URL. If you export the
+game, add `data/*` to the export preset's non-resource files.
 
 **Procedural valley (`scenes/main_procedural.tscn`)**: the offline 8 km world. Run it with
 `godot --path . scenes/main_procedural.tscn`, or set it as the main scene. It is generated at
@@ -181,8 +232,9 @@ On Hyprland the window tiles. Toggle floating if you want the 1600×900 window.
 | Look left / right | J / K, or drag with the right mouse button | Hold Y + right stick |
 | Reset on nearest runway / air start | R / T | Back / Start |
 | Cycle weather | V | — |
-| Landing gear up / down (fast single) | I | Left stick click |
-| Next aircraft (trainer ↔ fast single) | Y | — |
+| Landing gear up / down (fast single, amphibian) | I | Left stick click |
+| Next aircraft (trainer → fast single → amphibian) | Y | — |
+| Aerial photos off / on | F2 | — |
 | Day / dusk / night | L | — |
 | Next location (Alps ↔ Virgin Islands) | O | — |
 | Stick feel: Gentle / Normal / Sharp | X | Right stick click |
@@ -193,7 +245,8 @@ On Hyprland the window tiles. Toggle floating if you want the 1600×900 window.
 | Map zoom | Z steps out (then back to closest), mouse wheel in / out | Right stick pushed straight up / down, one step per push (map open) |
 | Pick destination | N (or , . with the map open) | D-pad ← → (map open) |
 | Autopilot on (hold heading and altitude) / off | P | X |
-| Autopilot: fly to destination / back to heading hold | H, or P with the map open | X (map open) |
+| Autopilot: fly to destination (NAV) → approach (APR) → heading hold | H (or P with the map open, for NAV) | X (map open) |
+| Autothrottle on / off (then Shift / Ctrl set its speed ±5 kt) | F3 | — |
 | Autopilot altitude ±100 ft | Page Up / Page Down | D-pad ↑ ↓ (autopilot on) |
 | Autopilot heading ±5° | , / . | D-pad ← → (autopilot on) |
 
@@ -233,7 +286,7 @@ lever, set `throttle_axis` on the Aircraft node to the lever's axis index.
 
 A basic two-axis autopilot like the ones in GPS-equipped light aircraft (`scripts/autopilot.gd`).
 It flies the elevator and ailerons, and centres the ball with a little rudder. **The throttle stays
-yours.**
+yours,** unless you turn on the autothrottle.
 - **Engaging:** press P (or X) once you're above 100 ft. It holds your current heading and your
   current altitude, rounded to 100 ft, whether or not you've picked a destination.
 - **Flying to a destination:** pick one with N (or the map), then press H, or press P/X while the
@@ -245,6 +298,30 @@ yours.**
   bug drops back to HDG. N (or the d-pad with the map open) cycles destinations, nearest first, skipping the airport you're already at.
   About 2.5 km out it switches to CIRCLE, a left-hand orbit 900 m around the field, until you take
   over to land.
+- **APR (approach):** press H again while in NAV. The autopilot flies a straight-in approach to
+  the destination's runway end that faces the wind (or the other end, if high ground makes the
+  into-wind one steep and the tailwind is under 10 kt), and to a seaplane base's water lane on
+  the amphibian:
+  - It plans a glidepath of 3° from up to 7 km out, shortening the final where a valley bends,
+    and steepening it (up to 7°) only if the ground under it needs that.
+  - If you're already out on the approach side, it turns straight onto the extended centreline.
+    Otherwise it flies to the field first, along the lowest way it can find (lakes and valleys
+    rather than over ridges), then outbound along the approach, and turns back in towards the
+    lower ground. If it's too low to set off over the terrain, it climbs in circles first.
+  - It never goes below 500 ft over the ground of the next 2 km until it's on the glidepath,
+    and holds altitude until the glidepath comes down to meet it.
+  - It lowers flaps 10° lining up, 20° on the glidepath and full on short final, and the gear on
+    the glidepath (or raises the amphibian's wheels for the water). With the autothrottle on, it
+    slows to the approach speeds itself.
+  - **At 100 ft it hands over**: the autopilot and autothrottle disconnect, and you pull the
+    power and flare.
+
+  The mode shows as APR (positioning), APR OUTB, LOC (on the centreline) and GS (on the
+  glidepath), with the runway, on the HUD and the autopilot head. The PAPI lights agree with it.
+- **Autothrottle (F3):** holds a target speed with the throttle, with or without the autopilot.
+  It starts at your current speed rounded to 5 kt; Shift and Ctrl then move the target 5 kt at a
+  time instead of the throttle. In a climb the autopilot gives up climb rate rather than let the
+  speed sag. It disconnects on the ground and at the approach handover.
 - **ALT:** Page Up/Down (d-pad ↑ ↓) changes the target altitude by 100 ft. It climbs or descends
   at up to 700 ft/min. In a climb it gives up climb rate to keep at least about 65 kt, so add
   power for a faster climb.
@@ -258,6 +335,14 @@ yours.**
 
 Test flight: from an air start (T) with 75% power, NAV to Meiringen at 6,500 ft climbed at 66–68 kt
 and 400–700 fpm. It held altitude within 5 ft and began circling Meiringen 7½ minutes later.
+
+Approach test flights (autothrottle on, light breeze), all handing over at 100 ft:
+- **Trainer, Interlaken to Meiringen runway 28:** it went up Lake Brienz at 2,800 ft, outbound
+  past Meiringen, turned in, and finished 2 m off the centreline at 58 kt with full flaps.
+- **Fast single into St. Thomas runway 10:** gear down on the glidepath, 82 kt, 15 m off the
+  centreline.
+- **Amphibian into Charlotte Amalie harbour:** wheels up, within 2 m of the glidepath all the
+  way down, 6 m off the lane centreline.
 
 ## Map
 
@@ -294,7 +379,7 @@ scenes/main.tscn        real-world locations: sky/fog, sun, streamed terrain, ai
 scenes/main_procedural.tscn  the same, with the procedural valley
 scenes/aircraft.tscn    RigidBody3D, collision boxes, cockpit camera marker
 scripts/aircraft.gd     flight model + landing gear  ← the interesting part
-scripts/fleet.gd        autoload: the aircraft types (trainer, fast single), Y to switch
+scripts/fleet.gd        autoload: the aircraft types (trainer, fast single, amphibian), Y to switch
 scripts/airframe.gd     procedural 3D model, moving surfaces, cockpit (@tool: shows in editor)
 scripts/instruments.gd  panel instruments (six-pack, engine, radios, GPS, autopilot) drawn in 2D,
                         shown on the panel via SubViewports
@@ -302,12 +387,15 @@ shaders/fuselage.gdshader  paint stripe + window cut-outs
 scripts/real_terrain.gd streamed real-world terrain: quadtree LOD, collision, scenery, roads,
                         airports, map rendering, floating origin
 scripts/dem.gd          elevation tile download, disk cache and thread-safe sampling
-scripts/land_cover.gd   loads the baked OpenStreetMap land cover, roads and labels
+scripts/land_cover.gd   loads the baked OpenStreetMap land cover, roads, buildings and labels
+scripts/imagery.gd      aerial photo tiles: download, disk cache, wrap-around texture windows
+scripts/buildings.gd    real buildings: the unit mesh, materials, and one MultiMesh per cell
+shaders/building.gdshader  stretches each building to its footprint, height and roof; windows
 scripts/locations.gd    autoload: the list of locations, the current one, O to switch
 data/locations/<id>/    location.json, plus osm/: baked land cover (one byte per pixel), roads
-                        and railways, map labels, and (by the sea) distance to the shore
+                        and railways, buildings, map labels, and (by the sea) distance to the shore
 tools/osm_bake.py       bakes a location's osm/ folder from an OpenStreetMap extract
-scripts/autopilot.gd    heading / navigation / altitude hold autopilot
+scripts/autopilot.gd    heading / navigation / approach / altitude autopilot, and autothrottle
 scripts/map.gd          pop-up moving map
 scripts/terrain.gd      procedural world: heightmap, collision, water, forests, farms, villages
 scripts/airfield.gd     runway, markings, lights, taxiway, apron, hangars, windsock (both worlds)
@@ -355,8 +443,11 @@ scripts/controls.gd     autoload, builds the input map
 - **Moments:** pitch, roll and yaw stability and damping derivatives (`cm_alpha`, `cl_p`,
   `cn_beta`…) plus control-surface derivatives. Values are roughly based on
   published Cessna 172 data. Each one is an `@export`, so you can tune them live in the Inspector.
-- **Gear:** three raycast wheels, each a spring and damper, with lateral grip, rolling friction,
+- **Gear:** raycast wheels, each a spring and damper, with lateral grip, rolling friction,
   brakes on the mains and nosewheel steering linked to the rudder.
+- **Floats** (the amphibian): points along each keel with buoyancy, heave damping, planing lift
+  that grows with speed, water drag with a hump before the floats get on the step, strong
+  sideways grip, and water rudders for taxiing.
 
 Godot's built-in linear damping is disabled. It would otherwise act as a large invisible drag force.
 
@@ -367,19 +458,12 @@ about a second of opposite rudder and forward stick.
 
 ## Suggested next steps
 
-1. **Aerial imagery:** use swisstopo SWISSIMAGE (free) as the ground texture near the aircraft.
-2. **Real buildings:** place OpenStreetMap building footprints, with their heights, instead of
-   scattered houses.
-3. **Approach mode:** let the autopilot fly a final approach to the runway into wind, and add an
-   autothrottle.
-4. **More airfields:** Bern-Belp, Saanen and Reichenbach are one line each in the Alps'
-   `location.json` (widen the OSM bake area for the first two); Anegada, Culebra and Vieques
-   would extend the Virgin Islands the same way.
-5. **Seaplanes:** floats, and water landings at the Charlotte Amalie and Christiansted
-   seaplane bases.
-6. **Engine management:** make the mixture, carb heat and magneto controls work, and let the
+1. **Engine management:** make the mixture, carb heat and magneto controls work, and let the
    fuel gauges' burn affect weight and balance.
-7. **Night scenery:** lit windows in towns and street lights along roads.
-8. **Your own aircraft model:** import a glTF in place of the `Airframe` node. Keep the
+2. **Night scenery:** windows light up at night already; add street lights along the roads and
+   lit runways at the small fields.
+3. **Your own aircraft model:** import a glTF in place of the `Airframe` node. Keep the
    control-surface pivots, or call your own animation from `update_visuals()`.
-9. **Higher fidelity:** bind JSBSim through GDExtension and use Godot only for rendering and input.
+4. **Higher fidelity:** bind JSBSim through GDExtension and use Godot only for rendering and input.
+5. **Autoland:** carry the approach on through the flare and rollout.
+6. **Photos for the British Virgin Islands:** find an openly licensed imagery source for them.
