@@ -247,6 +247,7 @@ On Hyprland the window tiles. Toggle floating if you want the 1600×900 window.
 | Autopilot on (hold heading and altitude) / off | P | X |
 | Autopilot: fly to destination (NAV) → approach (APR) → heading hold | H (or P with the map open, for NAV) | X (map open) |
 | Autothrottle on / off (then Shift / Ctrl set its speed ±5 kt) | F3 | — |
+| Autoland on / off (off: the approach hands over at 100 ft) | F4 | — |
 | Autopilot altitude ±100 ft | Page Up / Page Down | D-pad ↑ ↓ (autopilot on) |
 | Autopilot heading ±5° | , / . | D-pad ← → (autopilot on) |
 
@@ -307,17 +308,36 @@ yours,** unless you turn on the autothrottle.
   - If you're already out on the approach side, it turns straight onto the extended centreline.
     Otherwise it flies to the field first, along the lowest way it can find (lakes and valleys
     rather than over ridges), then outbound along the approach, and turns back in towards the
-    lower ground. If it's too low to set off over the terrain, it climbs in circles first.
+    lower ground. If it's too low to set off over the terrain, it climbs in circles first:
+    around a fixed point, so the circle doesn't drift towards the valley side, and the way
+    it's already turning (or, if it's flying straight, towards the lower ground).
+  - Before the turn back inbound it climbs high enough for the ground where that turn will go,
+    up to 900 m to the side of the outbound leg, not only the ground under the centreline.
   - It never goes below 500 ft over the ground of the next 2 km until it's on the glidepath,
     and holds altitude until the glidepath comes down to meet it.
   - It lowers flaps 10° lining up, 20° on the glidepath and full on short final, and the gear on
     the glidepath (or raises the amphibian's wheels for the water). With the autothrottle on, it
     slows to the approach speeds itself.
-  - **At 100 ft it hands over**: the autopilot and autothrottle disconnect, and you pull the
-    power and flare.
+  - **At 100 ft, autoland** (F4 turns it off and on; on by default) checks that the approach
+    is stabilised: within half the runway width plus 10 m of the centreline, within 40 ft of
+    the glidepath, and between 6 kt slow and 15 kt fast on the final approach speed. Then it lands:
+    - **Flare:** from about 4–10 ft above the runway (higher the faster it's sinking) it eases
+      the sink rate down in proportion to the height, aiming to touch down at about 70 ft/min,
+      and closes the throttle. The rudder lines the nose up with the runway (out of any crab)
+      and the ailerons hold the track, so a crosswind gets a wing down into it.
+    - **Touchdown:** the HUD reports the speed, the sink rate and where it landed.
+    - **Rollout:** it lowers the nose, steers back to the centreline with the rudder and nose
+      wheel, and brakes harder while it's fast (on the water, the stick stays back and the
+      floats slow it). Below 8 kt it hands over: "Your airplane".
+    - If it bounces, it flares again. Push the stick past half travel to take over at any time.
+  - **With autoland off, or an approach that isn't stabilised,** it hands over at 100 ft, and
+    the notice says why. The autopilot and autothrottle disconnect, and you pull the power and
+    flare.
 
-  The mode shows as APR (positioning), APR OUTB, LOC (on the centreline) and GS (on the
-  glidepath), with the runway, on the HUD and the autopilot head. The PAPI lights agree with it.
+  The mode shows as APR (positioning), APR OUTB, LOC (on the centreline), GS (on the
+  glidepath), then LAND, FLARE and ROLLOUT, with the runway, on the HUD. The autopilot head
+  shows LND, FLR and RLL. The PAPI lights agree with it. In the flare and rollout autoland
+  has the throttle, so the throttle keys do nothing. With a throttle lever, it tells you to close it.
 - **Autothrottle (F3):** holds a target speed with the throttle, with or without the autopilot.
   It starts at your current speed rounded to 5 kt; Shift and Ctrl then move the target 5 kt at a
   time instead of the throttle. In a climb the autopilot gives up climb rate rather than let the
@@ -343,6 +363,24 @@ Approach test flights (autothrottle on, light breeze), all handing over at 100 f
   centreline.
 - **Amphibian into Charlotte Amalie harbour:** wheels up, within 2 m of the glidepath all the
   way down, 6 m off the lane centreline.
+
+Autoland test flights (autothrottle on, started 6–7 km out on the centreline; headless, at
+`--fixed-fps 120`). Touchdown is measured from the aiming point, 20% of the way down the runway:
+
+| Flight | Touchdown | Stopped (8 kt) |
+|---|---|---|
+| Trainer, Meiringen 28, light breeze | 50 kt, 106 ft/min, 5 m left, 19 m past | 205 m past, 2 m off |
+| Trainer, Meiringen 28, gusty crosswind | 47 kt, 193 ft/min, 7 m left, 2 m past | 148 m past, 1 m off |
+| Fast single, Meiringen 28, rough day (25 kt) | 66 kt, 86 ft/min, 11 m left, 55 m past | 331 m past, 4 m off |
+| Fast single, St. Thomas 10 | 68 kt, 128 ft/min, 3 m left, 60 m past | 369 m past, on the centreline |
+| Fast single, Culebra 31 (787 m) | 70 kt, 108 ft/min, 3 m left, 91 m past | 465 m past, 165 m to spare |
+| Amphibian, Charlotte Amalie harbour | 51 kt, 130 ft/min, 1 m left, 5 m past | 398 m past, 14 m off the lane centre |
+| Trainer, full approach from the Interlaken air start to Reichenbach 03 (light breeze; again calm) | 48 kt, 95 ft/min (calm: 117), 2 m left | 197 m past (calm: 215 m), 4–6 m off |
+
+The full approach from the air start to Meiringen arrives about 100 ft above the glidepath
+at 100 ft (the terrain margin on the way in holds it high), so autoland hands over: "not
+stabilised". Before the circling fix, the Reichenbach approach flew into the valley side
+during the turn back inbound, 9 km out.
 
 ## Map
 
@@ -465,5 +503,4 @@ about a second of opposite rudder and forward stick.
 3. **Your own aircraft model:** import a glTF in place of the `Airframe` node. Keep the
    control-surface pivots, or call your own animation from `update_visuals()`.
 4. **Higher fidelity:** bind JSBSim through GDExtension and use Godot only for rendering and input.
-5. **Autoland:** carry the approach on through the flare and rollout.
-6. **Photos for the British Virgin Islands:** find an openly licensed imagery source for them.
+5. **Photos for the British Virgin Islands:** find an openly licensed imagery source for them.

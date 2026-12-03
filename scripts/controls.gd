@@ -49,6 +49,7 @@ func _ready() -> void:
 	_add("location", [_key(KEY_O)])
 	_add("imagery", [_key(KEY_F2)])
 	_add("autothrottle", [_key(KEY_F3)])
+	_add("autoland", [_key(KEY_F4)])
 	_add("auto_rudder", [_key(KEY_U)])
 	_add("stick_sensitivity", [_key(KEY_X), _btn(JOY_BUTTON_RIGHT_STICK)])
 	# Autopilot and navigation. P holds the current heading and altitude; H (or P while the

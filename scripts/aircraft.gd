@@ -373,7 +373,7 @@ func _read_input(delta: float) -> void:
 	if throttle_axis >= 0:
 		# Most throttle levers read -1 at full power and +1 at idle.
 		throttle = clampf(0.5 - 0.5 * Input.get_joy_axis(throttle_axis_device, throttle_axis), 0.0, 1.0)
-	elif not autopilot.autothrottle:  # (with it on, the throttle keys set its speed)
+	elif not autopilot.autothrottle and not autopilot.has_throttle():  # (with it on, the throttle keys set its speed)
 		throttle = clampf(throttle + Input.get_axis("throttle_down", "throttle_up") * 0.5 * delta, 0.0, 1.0)
 
 	if not autopilot.engaged:  # the trim buttons set the autopilot's altitude instead

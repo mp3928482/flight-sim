@@ -14,7 +14,11 @@ extends Node
 ##        line up with the extended centreline well out, hold a safe altitude until the
 ##        glidepath comes down to meet you, then follow it (3°, steeper if the terrain under
 ##        the final approach needs it). On the way it lowers the gear and flaps and, with the
-##        autothrottle on, slows to approach speed. At 100 ft it hands over: you land it.
+##        autothrottle on, slows to approach speed.
+##        Autoland (F4, on by default): at 100 ft, if the approach is stabilised, it lands:
+##        it flares, closes the throttle, lines the nose up with the runway, touches down,
+##        holds the centreline and brakes to taxi speed, then hands over. With autoland off,
+##        or an approach that isn't stabilised, it hands over at 100 ft instead.
 ## Vertical: holds the target altitude (current altitude, rounded to 100 ft, when you
 ## engage), climbing or descending at up to 700 ft/min, and lowering the nose rather than
 ## letting the airspeed fall towards a stall. In APR the glidepath takes over.
@@ -31,7 +35,9 @@ const ARRIVAL_DISTANCE := 2500.0 # m from the field where NAV starts circling
 const MAX_BANK_DEG := 25.0
 const MAX_VS := 3.5              # m/s (about 700 ft/min)
 const FAF_DISTANCE := 7000.0     # m from the aiming point: where the glidepath starts
-const MINIMUMS := 30.0           # m (100 ft) above the runway: hand over to the pilot
+const MINIMUMS := 30.0           # m (100 ft) above the runway: autoland or hand over
+const TOUCHDOWN_SINK := 0.35     # m/s (about 70 ft/min) the flare aims to touch down at
+const TAXI_SPEED := 4.0          # m/s (8 kt): the rollout hands over below this
 
 var engaged := false
 var lateral := "HDG"
@@ -50,7 +56,10 @@ var speed_target_kt := 90.0
 ## Approach state (APR): which runway end, the path, and how far along we are.
 var approach := {}          # see _plan_approach()
 var approach_phase := ""    # "POSN" to the field, "OUTB" out along the approach, "LOC" on the
-                            # centreline inbound, "GS" on the glidepath
+                            # centreline inbound, "GS" on the glidepath; then, autolanding,
+                            # "LAND" below 100 ft, "FLARE" and "ROLL" (the rollout)
+## Autoland: land from the approach instead of handing over at 100 ft.
+var autoland := true
 
 var _ac: Aircraft
 var _pitch_int := 0.0
@@ -64,6 +73,14 @@ var _accel_kt := 0.0
 var _safe_timer := 0.0
 var _safe_alt := 0.0       # terrain clearance on the way to the final approach
 var _floor_alt := 0.0      # the ground just ahead, plus 500 ft
+var _circle_dir := 0.0     # climbing in circles: 1 right, -1 left, 0 not circling
+var _circle_centre := Vector2.ZERO
+var _circle_r := 0.0
+var _flare_h := 0.0        # wheel height (m) the flare began at
+var _flare_sink := 0.0     # sink rate (m/s) when it began
+var _roll_time := 0.0      # seconds since touchdown
+var _air_time := 0.0       # seconds off the ground during the rollout (a bounce)
+var _touchdown := {}       # for the touchdown report
 
 
 func _ready() -> void:
@@ -81,6 +98,9 @@ func _physics_process(delta: float) -> void:
 		return
 	if Input.is_action_just_pressed("autothrottle"):
 		toggle_autothrottle()
+	if Input.is_action_just_pressed("autoland"):
+		autoland = not autoland
+		_ac.notice.emit("Autoland: on" if autoland else "Autoland: off (hands over at 100 ft)")
 	if autothrottle and _ac.throttle_axis < 0 and not (engaged and lateral == "APR"):
 		var dv := (5.0 if _repeat_pressed("throttle_up", delta) else 0.0) \
 			- (5.0 if _repeat_pressed("throttle_down", delta) else 0.0)
@@ -169,6 +189,7 @@ func start_approach() -> void:
 	lateral = "APR"
 	orbiting = false
 	approach_phase = "POSN"
+	_circle_dir = 0.0
 	_safe_timer = 0.0
 	if autothrottle:
 		speed_target_kt = approach.speeds[0]
@@ -246,7 +267,7 @@ func _plan_end(info: Dictionary, land: float) -> Dictionary:
 		runway = names[0] if is_equal_approx(land, float(info.heading)) else names[1]
 	var v: Array = _ac.v_speeds
 	return {
-		field = info.pos, turn = turn, faf = faf,
+		field = info.pos, turn = turn, faf = faf, width = float(info.get("width", 25.0)),
 		icao = info.icao, name = info.name, runway = runway, heading = land,
 		water = info.get("water", false),
 		dir = dir, right = right, aim = aim, elev = elev,
@@ -379,7 +400,8 @@ func altitude_ft() -> int:
 
 func mode_text() -> String:
 	if lateral == "APR" and not approach.is_empty():
-		return "%s %s %s" % [{"POSN": "APR", "OUTB": "APR OUTB", "LOC": "LOC", "GS": "GS"}.get(approach_phase, "APR"),
+		return "%s %s %s" % [{"POSN": "APR", "OUTB": "APR OUTB", "LOC": "LOC", "GS": "GS", "LAND": "LAND",
+			"FLARE": "FLARE", "ROLL": "ROLLOUT"}.get(approach_phase, "APR"),
 			approach.icao, approach.runway]
 	if lateral == "NAV":
 		var info := destination_info()
@@ -391,6 +413,10 @@ func mode_text() -> String:
 ## Called by the aircraft every physics step while engaged: sets the control surfaces.
 func fly(delta: float) -> void:
 	var a := _ac
+	if lateral == "APR" and approach_phase in ["LAND", "FLARE", "ROLL"]:
+		if a.on_ground or approach_phase != "LAND":
+			_autoland(delta)
+			return
 	if a.on_ground:
 		disengage("Autopilot off")
 		return
@@ -520,12 +546,20 @@ func _approach_guidance(delta: float) -> Dictionary:
 			for k in n + 1:
 				var q := a0.lerp(a1, float(k) / n)
 				_safe_alt = maxf(_safe_alt, world.terrain_height(q.x, q.y) + 300.0)
+			if approach_phase == "OUTB":
+				# And where the turn back inbound will go: up to 900 m to the side of the
+				# outbound end, towards the planned turn. Climb for it before getting there.
+				var side: Vector2 = approach.right * float(approach.turn)
+				for d in [0.0, 300.0, 600.0, 900.0]:
+					for e in [-300.0, 0.0, 300.0, 600.0]:
+						var q: Vector2 = a1 + side * float(d) + (approach.dir as Vector2) * float(e)
+						_safe_alt = maxf(_safe_alt, world.terrain_height(q.x, q.y) + 300.0)
 
 	var track := course
 	var phase := approach_phase
 	var here := Vector2(p3.x, p3.z)
 	var cur_track := rad_to_deg(atan2(v.x, -v.y)) if v.length() > 15.0 else a.heading_deg()
-	var climbing_first := a.global_position.y < _safe_alt - 60.0 and phase != "GS" \
+	var climbing_first := a.global_position.y < _safe_alt - 60.0 and phase != "GS" and phase != "LAND" \
 		and not (phase == "LOC" and s > -faf_d)
 	if phase == "POSN":
 		# Already lined up on the approach side: turn in. Otherwise, to the field first
@@ -547,16 +581,34 @@ func _approach_guidance(delta: float) -> Dictionary:
 		if s < -faf_d - 1500.0:
 			phase = "LOC"
 			a.notice.emit("Turning inbound")
-	if phase == "LOC" or phase == "GS":
+	if phase == "LOC" or phase == "GS" or phase == "LAND":
 		# Intercept at up to 45°, closing in proportionally within a kilometre. A turn of
 		# more than 100° goes the planned way (towards the lower ground).
-		track = course - clampf(x / 1000.0 * 45.0, -45.0, 45.0)
+		# Tighter close in, so it crosses the threshold on the centreline.
+		var gain_m := lerpf(200.0, 1000.0, clampf(-s / 4000.0, 0.0, 1.0))
+		track = course - clampf(x / gain_m * 45.0, -45.0, 45.0)
 		if absf(wrapf(track - cur_track, -180.0, 180.0)) > 100.0:
 			track = cur_track + approach.turn * 60.0
 	if climbing_first:
-		# Too low to head off across the terrain: climb in circles here first.
-		track = cur_track - 40.0
-	if phase != "GS":
+		# Too low to head off across the terrain: climb in circles here first, around a
+		# fixed point so the circle doesn't drift. Already turning: keep turning that way
+		# (reversing a turn in a valley is the dangerous move). Otherwise towards the
+		# side with the lower ground.
+		if _circle_dir == 0.0:
+			var bank := atan2(-a.global_basis.x.y, a.global_basis.y.y)
+			_circle_r = maxf(1.3 * v.length_squared() / (9.81 * tan(deg_to_rad(MAX_BANK_DEG))), 300.0)
+			if absf(bank) > deg_to_rad(10.0):
+				_circle_dir = signf(bank)
+			else:
+				_circle_dir = _circle_side(here, cur_track, _circle_r)
+			var rad := deg_to_rad(cur_track)
+			_circle_centre = here + Vector2(cos(rad), sin(rad)) * _circle_dir * _circle_r
+		var to_c := _circle_centre - here
+		var bearing := rad_to_deg(atan2(to_c.x, -to_c.y))
+		track = bearing - _circle_dir * (90.0 - clampf((to_c.length() - _circle_r) / _circle_r * 90.0, -45.0, 90.0))
+	else:
+		_circle_dir = 0.0
+	if phase != "GS" and phase != "LAND":
 		altitude_target = maxf(altitude_target, _floor_alt)
 	if phase == "LOC":
 		# Outside the final approach fix: down to its altitude (terrain permitting). Inside it,
@@ -577,7 +629,7 @@ func _approach_guidance(delta: float) -> Dictionary:
 			a.notice.emit("Glidepath: descending" + gear)
 	var vs_ff := 0.0
 	var max_descent := MAX_VS
-	if phase == "GS":
+	if phase == "GS" or phase == "LAND":
 		altitude_target = gs_alt
 		vs_ff = -gspeed * approach.tan_gs
 		max_descent = maxf(MAX_VS, -vs_ff + 2.0)
@@ -588,25 +640,188 @@ func _approach_guidance(delta: float) -> Dictionary:
 
 	# Configure: flaps 10 lining up, 20 on the glidepath, full on short final.
 	var want_flaps := 1 if phase == "LOC" and s > -faf_d - 4000.0 else 0
-	if phase == "GS":
+	if phase == "GS" or phase == "LAND":
 		want_flaps = 3 if s > -2500.0 else 2
 	want_flaps = mini(want_flaps, a.flap_cl.size() - 1)
 	if a.flaps < want_flaps and kt < vfe - 3.0:
 		a.flaps += 1
 		a.notice.emit("Flaps %d°" % int(a.flap_deg[a.flaps]))
 	if autothrottle:
-		speed_target_kt = speeds[0] if phase != "GS" else (speeds[2] if s > -2500.0 else speeds[1])
-		if a.flaps == 0 and phase != "GS":
+		var on_gs := phase == "GS" or phase == "LAND"
+		speed_target_kt = speeds[0] if not on_gs else (speeds[2] if s > -2500.0 else speeds[1])
+		if a.flaps == 0 and not on_gs:
 			speed_target_kt = maxf(speed_target_kt, minf(speeds[0], vfe - 5.0))
 
-	# Minimums: hand over.
+	# Minimums: land, if it's stabilised and autoland is on; otherwise hand over.
 	if phase == "GS" and a.global_position.y - approach.elev < MINIMUMS:
-		var at := autothrottle
-		disengage("Minimums: autopilot off. Your airplane: power back, flare and land")
-		if at:
-			autothrottle = false
-		return {}
+		var why := _unstabilised(x, a.global_position.y - gs_alt, kt)
+		if autoland and why == "":
+			approach_phase = "LAND"
+			a.notice.emit("Minimums: autoland. Hands off, or push the stick to take over")
+		else:
+			var at := autothrottle
+			var msg := "Minimums: autopilot off. Your airplane: power back, flare and land"
+			if autoland:
+				msg = "Minimums: not stabilised (%s). Your airplane" % why
+			disengage(msg)
+			if at:
+				autothrottle = false
+			return {}
+	# Low enough: the flare.
+	if approach_phase == "LAND":
+		var h := wheel_height()
+		var sink := maxf(-a.linear_velocity.y, 0.5)
+		if h < clampf(sink * 3.5, 4.0, 10.0):
+			_start_flare(h, sink)
 	return {track = track, vs_ff = vs_ff, max_descent = max_descent}
+
+
+## Why the approach isn't stabilised at minimums (empty if it is): off the centreline,
+## off the glidepath, or too fast or slow for the final approach speed.
+func _unstabilised(x: float, gs_dev: float, kt: float) -> String:
+	var final_kt: float = approach.speeds[2]
+	if absf(x) > float(approach.width) * 0.5 + 10.0:
+		return "%d m %s of the centreline" % [roundi(absf(x)), "right" if x > 0.0 else "left"]
+	if absf(gs_dev) > 12.0:
+		return "%d ft %s the glidepath" % [roundi(absf(gs_dev) * 3.28084), "above" if gs_dev > 0.0 else "below"]
+	if kt < final_kt - 6.0 or kt > final_kt + 15.0:
+		return "%d kt, wants %d" % [roundi(kt), roundi(final_kt)]
+	return ""
+
+
+## Height of the lowest wheel (or float keel, wheels up) above the ground or water.
+func wheel_height() -> float:
+	var a := _ac
+	var low := 0.0
+	if a.gear_position >= 1.0:
+		for gp in a.gear_points:
+			low = minf(low, (gp[0] as Vector3).y - a.suspension_length - a.wheel_radius)
+	if a.floats:
+		for fp in a.float_points:
+			low = minf(low, (fp[0] as Vector3).y)
+	return a.height_agl + low
+
+
+## True while autoland has the throttle (the flare and rollout): the throttle keys do nothing.
+func has_throttle() -> bool:
+	return engaged and lateral == "APR" and approach_phase in ["FLARE", "ROLL"]
+
+
+func _start_flare(h: float, sink: float) -> void:
+	approach_phase = "FLARE"
+	_flare_h = maxf(h, 1.0)
+	_flare_sink = sink
+	autothrottle = false
+	if _ac.throttle_axis >= 0:
+		_ac.notice.emit("Flare: close the throttle")
+	else:
+		_ac.notice.emit("Flare")
+
+
+## The flare, touchdown and rollout. Flare: the sink rate eases off in proportion to the
+## height (an exponential flare), down to TOUCHDOWN_SINK at the runway, with the throttle
+## closing; the rudder lines the nose up with the runway and the ailerons hold the track
+## (wing down into any crosswind). Rollout: nose down, steer along the centreline, brake
+## to taxi speed, hand over.
+func _autoland(delta: float) -> void:
+	var a := _ac
+	var basis := a.global_basis
+	var pitch := _pitch()
+	var bank := atan2(-basis.x.y, basis.y.y)
+	var av := basis.inverse() * a.angular_velocity
+	var p := -av.z
+	var q := av.x
+	var r := rad_to_deg(-av.y)  # yaw rate, nose right +, °/s
+	var p3 := a.global_position + a.origin_offset
+	var rel := Vector2(p3.x, p3.z) - (approach.aim as Vector2)
+	var s: float = rel.dot(approach.dir)
+	var x: float = rel.dot(approach.right)
+	var course := rad_to_deg(atan2(approach.dir.x, -approach.dir.y))
+	var v := Vector2(a.linear_velocity.x, a.linear_velocity.z)
+	var gspeed := v.length()
+	var h := wheel_height()
+	var vs := a.linear_velocity.y
+	var pilot_rudder := Input.get_axis("yaw_left", "yaw_right") if a.player_controlled and not Input.is_action_pressed("look_hold") else 0.0
+
+	if a.on_ground and approach_phase != "ROLL":
+		approach_phase = "ROLL"
+		_roll_time = 0.0
+		_air_time = 0.0
+		_touchdown = {kt = a.ias * 1.94384, fpm = -vs * 196.85, x = x, s = s}
+		a.notice.emit("Touchdown: %d kt, %d ft/min, %d m %s of the centreline, %d m past the aiming point" % [
+			roundi(_touchdown.kt), roundi(maxf(_touchdown.fpm, 0.0)), roundi(absf(x)),
+			"right" if x > 0.0 else "left", roundi(s)])
+	elif approach_phase == "ROLL":
+		# Bounced (off the ground for a while, well clear of it): flare again from here.
+		_air_time = 0.0 if a.on_ground else _air_time + delta
+		if _air_time > 0.3 and h > 1.0 and h < 30.0:
+			approach_phase = "FLARE"
+			_flare_h = h + 0.5
+			_flare_sink = maxf(-vs, 0.5)
+	a.throttle = move_toward(a.throttle, 0.0, 0.3 * delta)
+
+	if approach_phase == "FLARE":
+		# Track: along the centreline, closing gently on it. Bank no more than 8°.
+		var cur_track := rad_to_deg(atan2(v.x, -v.y)) if gspeed > 5.0 else a.heading_deg()
+		var want_track := course - clampf(x / 150.0 * 20.0, -10.0, 10.0)
+		var bank_cmd := deg_to_rad(clampf(wrapf(want_track - cur_track, -180.0, 180.0) * 1.5, -8.0, 8.0))
+		var aileron_cmd := clampf(1.6 * (bank_cmd - bank) - 0.35 * p, -0.5, 0.5)
+		# Nose along the runway (decrab).
+		var herr := wrapf(course - a.heading_deg(), -180.0, 180.0)
+		var rudder_cmd := clampf(0.06 * herr - 0.08 * r, -0.7, 0.7)
+		# Sink rate in proportion to the height.
+		var vs_cmd := -lerpf(TOUCHDOWN_SINK, _flare_sink, clampf(h / _flare_h, 0.0, 1.0))
+		_pitch_int = clampf(_pitch_int + (vs_cmd - vs) * 0.12 * delta, deg_to_rad(-5.0), deg_to_rad(12.0))
+		var pitch_cmd := clampf(_pitch_int + (vs_cmd - vs) * 0.12, deg_to_rad(-5.0), deg_to_rad(12.0))
+		var e := pitch_cmd - pitch
+		_elev_int = clampf(_elev_int + e * 0.8 * delta, -0.7, 0.7)
+		var elevator_cmd := clampf(_elev_int + 2.5 * e - 0.5 * q, -0.85, 0.85)
+		var rate := 2.0 * delta
+		a.aileron = move_toward(a.aileron, aileron_cmd, rate)
+		a.elevator = move_toward(a.elevator, elevator_cmd, rate)
+		a.rudder = clampf(pilot_rudder + rudder_cmd, -1.0, 1.0)
+		return
+
+	# Rollout.
+	_roll_time += delta
+	var on_water: bool = a.afloat
+	a.aileron = move_toward(a.aileron, clampf(-1.2 * bank - 0.3 * p, -0.5, 0.5), 1.5 * delta)
+	# Lower the nose gently (on floats, keep the stick back to keep the bows up).
+	a.elevator = move_toward(a.elevator, 0.3 if on_water else 0.0, 0.5 * delta)
+	var want := course - clampf(x * 1.5, -8.0, 8.0)
+	var err := wrapf(want - a.heading_deg(), -180.0, 180.0)
+	a.rudder = clampf(pilot_rudder + 0.12 * err - 0.12 * r, -1.0, 1.0)
+	if not on_water and _roll_time > 1.5 and pitch < deg_to_rad(3.0):
+		# Firmer while fast, easing off towards taxi speed.
+		a.brakes = maxf(a.brakes, clampf(0.15 + gspeed / 25.0, 0.15, 0.6))
+	if gspeed < TAXI_SPEED:
+		var landed := "Landed at %s. Autopilot off: your airplane" % approach.icao
+		disengage(landed)
+		approach_phase = ""
+		_pitch_int = 0.0
+
+
+## Which way to circle from here: the side (1 right, -1 left) whose circle of radius r,
+## plus a margin, has the lower highest ground. On a tie, the approach's planned turn.
+func _circle_side(here: Vector2, track_deg: float, r: float) -> float:
+	var world := get_tree().get_first_node_in_group("world")
+	if world == null or not world.has_method("terrain_height"):
+		return -1.0
+	var rad := deg_to_rad(track_deg)
+	var right := Vector2(cos(rad), sin(rad))
+	var tops := {}
+	for side in [1.0, -1.0]:
+		var centre: Vector2 = here + right * float(side) * r
+		var top := -INF
+		for k in 16:
+			var ang := TAU * k / 16.0
+			for radius in [r, r + 200.0]:
+				var q: Vector2 = centre + Vector2(cos(ang), sin(ang)) * float(radius)
+				top = maxf(top, world.terrain_height(q.x, q.y))
+		tops[side] = top
+	if absf(tops[1.0] - tops[-1.0]) < 20.0:
+		return float(approach.get("turn", -1.0))
+	return 1.0 if tops[1.0] < tops[-1.0] else -1.0
 
 
 ## On the way to the field: of the headings within 60° of `direct`, the one with the

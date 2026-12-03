@@ -352,7 +352,7 @@ func _radio() -> void:
 		var vert := "ALT"
 		if lat == "APR" and not ap.approach.is_empty():
 			lat = "APR" if ap.approach_phase in ["POSN", "OUTB"] else "LOC"
-			vert = "GS" if ap.approach_phase == "GS" else "ALT"
+			vert = {"GS": "GS", "LAND": "LND", "FLARE": "FLR", "ROLL": "RLL"}.get(ap.approach_phase, "ALT")
 		_lcd(lcd.position + Vector2(16, 42), "AP", 32, LCD)
 		_lcd(lcd.position + Vector2(90, 42), lat, 32, LCD)
 		_lcd(lcd.position + Vector2(180, 42), vert, 32, LCD)
