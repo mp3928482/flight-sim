@@ -18,6 +18,10 @@ var _airport_info: Label
 var _fly: Button
 var _loc_ids: Array[String] = []
 var _airport_specs: Array = []
+var _update_bar: PanelContainer
+var _update_label: Label
+var _update_button: Button
+var _updater: Node
 
 
 func _ready() -> void:
@@ -26,6 +30,15 @@ func _ready() -> void:
 	_fill_aircraft()
 	_fill_locations()
 	_aircraft.grab_focus()
+	# Look for a newer version on GitHub; a bar appears if there is one.
+	_updater = preload("res://scripts/updater.gd").new()
+	add_child(_updater)
+	_updater.update_available.connect(_on_update_available)
+	_updater.finished.connect(func(_ok: bool, msg: String) -> void:
+		_update_label.text = msg
+		_update_button.disabled = false
+		_update_button.text = "TRY AGAIN")
+	_updater.check()
 
 
 func _build() -> void:
@@ -53,6 +66,27 @@ func _build() -> void:
 	sub.add_theme_font_size_override("font_size", 20)
 	sub.add_theme_color_override("font_color", DIM)
 	outer.add_child(sub)
+
+	# "A newer version is available", shown only when the updater finds one.
+	_update_bar = PanelContainer.new()
+	_update_bar.visible = false
+	_update_bar.add_theme_stylebox_override("panel", _box(Color(0.1, 0.32, 0.18, 0.9), 10, Color(0.4, 0.9, 0.5, 0.5), 14))
+	outer.add_child(_update_bar)
+	var ub := HBoxContainer.new()
+	ub.add_theme_constant_override("separation", 18)
+	_update_bar.add_child(ub)
+	_update_label = Label.new()
+	_update_label.size_flags_horizontal = SIZE_EXPAND_FILL
+	_update_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_update_label.add_theme_font_size_override("font_size", 18)
+	_update_label.add_theme_color_override("font_color", TEXT)
+	ub.add_child(_update_label)
+	_update_button = Button.new()
+	_update_button.text = "UPDATE (U)"
+	_update_button.add_theme_font_size_override("font_size", 20)
+	_update_button.custom_minimum_size = Vector2(180, 0)
+	_update_button.pressed.connect(_on_update)
+	ub.add_child(_update_button)
 
 	var row := HBoxContainer.new()
 	row.size_flags_vertical = SIZE_EXPAND_FILL
@@ -250,6 +284,28 @@ func _update_airport_info() -> void:
 		_thousands(float(a[4]) * 3.28084)]
 	if float(a[6]) < 1000.0:
 		_airport_info.text += "\nShort strip: bring it in slow."
+
+
+func _on_update_available(count: int, summary: String) -> void:
+	_update_label.text = "A newer version is available (%d change%s): %s" % [count, "" if count == 1 else "s", summary]
+	_update_bar.visible = true
+
+
+func _on_update() -> void:
+	_update_button.disabled = true
+	_update_button.text = "UPDATING…"
+	_update_label.text = "Downloading the new version…"
+	# Let the bar redraw before git runs (it blocks for a moment).
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_updater.update_and_restart()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if _update_bar.visible and not _update_button.disabled and event is InputEventKey \
+			and event.pressed and not event.echo and event.physical_keycode == KEY_U:
+		get_viewport().set_input_as_handled()
+		_on_update()
 
 
 func _thousands(v: float) -> String:

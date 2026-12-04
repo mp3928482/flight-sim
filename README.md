@@ -8,6 +8,24 @@ locations (the Swiss Alps and the Virgin Islands), lit airports and seaplane bas
 day/dusk/night, an autopilot that flies approaches, an autothrottle, a moving map, a detailed
 working cockpit, a chase camera, and a HUD.
 
+## Installing (Arch / Omarchy)
+
+```
+git clone https://github.com/mp3928482/flight-sim.git ~/flight-sim
+~/flight-sim/tools/install.sh
+```
+
+The script installs Godot and git if they're missing (with `pacman`, so it asks for your
+password), warns if Godot is older than the version the game needs, and adds **Flight Sim**
+to the app launcher. The terrain, imagery and buildings download the first time you fly
+over them, so the first flight in each location takes a moment to fill in.
+
+**Updates:** each time the game starts, it asks GitHub whether there's a newer version. If
+there is, a green bar on the start menu lists what's new: press **U** (or click **UPDATE**)
+and it downloads the new version (`git pull`) and restarts. It only sends the version it's
+on, and stays quiet if you're offline or have changed the game yourself (a checkout with
+commits GitHub doesn't have).
+
 ## Start menu
 
 The game opens on a start menu: pick the **aircraft**, the **location**, the **airport**
