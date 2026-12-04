@@ -69,6 +69,9 @@ var _gauge_mats: Array[StandardMaterial3D] = []
 var _flood: OmniLight3D
 var _throttle_knob: Node3D
 var _flap_knob: Node3D
+var _pedals: Array[Node3D] = []    # left and right pedal of each pair, [left, right, left, right]
+var _trim_wheel: Node3D
+var _trim_needle: Node3D
 var _cockpit_on := true
 
 
@@ -115,6 +118,20 @@ func update_visuals(elevator: float, aileron: float, rudder: float, flap: float,
 		y.rotation.z = -yoke_roll * deg_to_rad(40.0)
 	if _throttle_knob:
 		_throttle_knob.position.z = (1.0 - throttle) * 0.05  # pulled out = idle
+	var ac := get_parent()
+	if ac and not Engine.is_editor_hint():
+		# Rudder pedals: push the left one, the right comes back. Toe brakes tip them.
+		var r: float = ac.get("rudder") if ac.get("rudder") != null else 0.0
+		var brk: float = ac.get("brakes") if ac.get("brakes") != null else 0.0
+		for k in _pedals.size():
+			var pd := _pedals[k]
+			var side := -1.0 if k % 2 == 0 else 1.0
+			pd.position.z = pd.get_meta("base_z") - side * r * 0.06
+			pd.rotation.x = deg_to_rad(-20.0 - 12.0 * brk)
+		if _trim_wheel:
+			var tr: float = ac.get("trim") if ac.get("trim") != null else 0.0
+			_trim_wheel.rotation.x = tr * TAU * 1.5  # nose up = wheel rolled back
+			_trim_needle.position.z = _trim_needle.get_meta("base_z") + tr * 0.05
 	if _flap_knob:
 		_flap_knob.position.y = -0.16 - clampf(flap / deg_to_rad(30.0), 0.0, 1.0) * 0.08
 	if _gear_handle:
@@ -228,9 +245,9 @@ func _make_materials() -> void:
 	var lining := ShaderMaterial.new()
 	lining.shader = skin_shader
 	lining.set_shader_parameter("interior", true)
-	lining.set_shader_parameter("paint", Color(0.34, 0.32, 0.3))  # warm grey cabin lining
+	lining.set_shader_parameter("paint", Color(0.46, 0.42, 0.36))  # tan cabin lining
 	lining.set_shader_parameter("roughness", 0.9)
-	_mats[PANEL] = _mat(Color(0.12, 0.12, 0.13), 0.75)
+	_mats[PANEL] = _mat(Color(0.16, 0.16, 0.17), 0.7)  # textured charcoal, like the real thing
 	_mats[PANEL].albedo_texture = Scenery.noise_texture(0.5, 2, false, 91)
 	_mats[PANEL].uv1_triplanar = true
 	_mats[PANEL].uv1_scale = Vector3.ONE * 6.0
@@ -819,13 +836,24 @@ func _build_engine_controls(panel: Node3D) -> void:
 	_throttle_knob = Node3D.new()
 	_throttle_knob.position = Vector3(0.0, y, 0.0)
 	panel.add_child(_throttle_knob)
-	var shaft := _cyl(_throttle_knob, 0.004, 0.08, Vector3(0, 0, 0.04), METAL)
+	var shaft := _cyl(_throttle_knob, 0.0045, 0.08, Vector3(0, 0, 0.04), METAL)
 	shaft.rotation_degrees.x = 90.0
-	var knob := _cyl(_throttle_knob, 0.017, 0.028, Vector3(0, 0, 0.08), DARK)
-	knob.rotation_degrees.x = 90.0
+	# A big black knob, flared at the front, like a Cessna's.
+	_tube(_throttle_knob, [Vector3(0, 0, 0.068), Vector3(0, 0, 0.09)], 0.016, DARK, 16)
+	_tube(_throttle_knob, [Vector3(0, 0, 0.088), Vector3(0, 0, 0.098)], 0.019, DARK, 16)
+	# The friction lock: a knurled ring on the panel round the shaft.
+	var lock := _cyl(panel, 0.012, 0.008, Vector3(0.0, y, 0.006), METAL)
+	lock.rotation_degrees.x = 90.0
 	_label(panel, "THROTTLE", Vector3(0.0, y + 0.03, 0.004))
-	var mix := _cyl(panel, 0.012, 0.022, Vector3(0.06, y, 0.014), ACCENT_RED)
-	mix.rotation_degrees.x = 90.0
+	# Mixture: red, ribbed all round so you can find it by feel, with its lock button.
+	var mshaft := _cyl(panel, 0.004, 0.02, Vector3(0.06, y, 0.01), METAL)
+	mshaft.rotation_degrees.x = 90.0
+	_tube(panel, [Vector3(0.06, y, 0.02), Vector3(0.06, y, 0.042)], 0.0125, ACCENT_RED, 16)
+	for k in 10:
+		var a := TAU * k / 10.0
+		_box(panel, Vector3(0.003, 0.003, 0.02), Vector3(0.06 + cos(a) * 0.0128, y + sin(a) * 0.0128, 0.031), ACCENT_RED)
+	var btn := _cyl(panel, 0.005, 0.004, Vector3(0.06, y, 0.044), DARK)
+	btn.rotation_degrees.x = 90.0
 	_label(panel, "MIXTURE", Vector3(0.06, y + 0.03, 0.004))
 	var carb := _cyl(panel, 0.011, 0.02, Vector3(-0.06, y, 0.014), METAL)
 	carb.rotation_degrees.x = 90.0
@@ -883,30 +911,156 @@ func _build_compass(panel: Node3D) -> void:
 
 
 func _build_yokes() -> void:
-	# Pilot and co-pilot yokes: a shaft from the panel, a hub and two curved horns.
+	# Pilot and co-pilot yokes, as in a Cessna: a chrome shaft out of a rubber boot in the
+	# panel, a centre plate, and ram's-horn arms curling up into moulded grips.
 	for x in [-0.25, 0.25]:
 		var yoke := Node3D.new()
 		yoke.position = Vector3(x, -0.1, -1.42)  # low enough not to hide the gauges
 		yoke.set_meta("base_z", yoke.position.z)
 		add_child(yoke)
-		_streamlined(Vector3(0, 0, -0.26), Vector3.ZERO, 0.03, 0.03, METAL, yoke)
-		_box(yoke, Vector3(0.08, 0.05, 0.035), Vector3.ZERO, DARK)                 # hub
-		_box(yoke, Vector3(0.05, 0.02, 0.004), Vector3(0, 0.005, 0.019), ACCENT)    # badge
-		for sgn in [-1.0, 1.0]:
-			var arm := _cyl(yoke, 0.013, 0.1, Vector3(sgn * 0.085, -0.008, 0), DARK)
-			arm.rotation_degrees.z = 90.0 + sgn * 12.0
-			var grip := MeshInstance3D.new()
-			var cap := CapsuleMesh.new()
-			cap.radius = 0.017
-			cap.height = 0.13
-			cap.material = _mats[DARK]
-			grip.mesh = cap
-			grip.position = Vector3(sgn * 0.14, 0.035, 0)
-			grip.rotation_degrees.z = -sgn * 10.0
-			yoke.add_child(grip)
-		# Push-to-talk button on the left horn.
-		_box(yoke, Vector3(0.01, 0.01, 0.01), Vector3(-0.135, 0.1, 0.012), ACCENT_RED)
+		# The shaft, long enough to stay in the panel when pulled back.
+		_tube(yoke, [Vector3(0, 0, -0.3), Vector3(0, 0, -0.02)], 0.014, METAL)
+		# Centre plate: a rounded block with a badge and the trim/PTT switch housing.
+		_tube(yoke, [Vector3(-0.045, -0.005, 0), Vector3(0.045, -0.005, 0)], 0.028, DARK, 14)
+		_box(yoke, Vector3(0.07, 0.03, 0.006), Vector3(0, 0.0, 0.027), DARK)
+		_box(yoke, Vector3(0.04, 0.012, 0.002), Vector3(0, 0.002, 0.0305), ACCENT)
+		for sgn: float in [-1.0, 1.0]:
+			# The arm: out from the plate, sweeping down a little, then up and forward.
+			var arm := PackedVector3Array()
+			for k in 9:
+				var t := k / 8.0
+				arm.append(Vector3(sgn * (0.04 + 0.095 * sin(t * PI * 0.5)),
+					-0.012 - 0.018 * sin(t * PI) + 0.03 * t * t, -0.004 * t))
+			_tube(yoke, arm, 0.011, DARK, 10)
+			# The grip: thicker, with finger ridges, tilted out a little.
+			var g0 := Vector3(sgn * 0.135, 0.018, -0.004)
+			var g1 := Vector3(sgn * 0.15, 0.13, -0.016)
+			_tube(yoke, [g0, g0.lerp(g1, 0.5), g1], 0.017, DARK, 12)
+			for k in 4:
+				var rp := g0.lerp(g1, 0.2 + k * 0.17)
+				_tube(yoke, [rp + (g1 - g0).normalized() * 0.006, rp - (g1 - g0).normalized() * 0.006], 0.0195, DARK, 12)
+			# Rounded end cap.
+			var end_cap := MeshInstance3D.new()
+			var sph := SphereMesh.new()
+			sph.radius = 0.019
+			sph.height = 0.03
+			sph.material = _mats[DARK]
+			end_cap.mesh = sph
+			end_cap.position = g1
+			yoke.add_child(end_cap)
+		# Push-to-talk on the left horn, electric trim rocker on the left grip's top.
+		_box(yoke, Vector3(0.012, 0.008, 0.012), Vector3(-0.12, 0.03, 0.016), ACCENT_RED)
+		_box(yoke, Vector3(0.008, 0.016, 0.008), Vector3(-0.146, 0.135, -0.004), METAL)
 		_yokes.append(yoke)
+		# The rubber boot where the shaft goes into the panel.
+		var boot := _cyl(self, 0.03, 0.03, Vector3(x, -0.1, PANEL_Z + 0.1 * sin(deg_to_rad(PANEL_TILT)) + 0.02), DARK)
+		boot.rotation_degrees.x = 90.0
+	_build_floor_controls()
+
+
+## Rudder pedals with toe brakes for both seats, the elevator trim wheel and its
+## indicator, and the fuel selector on the floor between the seats.
+func _build_floor_controls() -> void:
+	for seat_x in [-0.27, 0.27]:
+		for sgn: float in [-1.0, 1.0]:
+			var x: float = seat_x + sgn * 0.085
+			# Hung from just under the panel's lower edge, in the footwell.
+			var z := -1.5
+			var pivot := Node3D.new()
+			pivot.position = Vector3(x, PANEL_BOTTOM + 0.02, z)
+			pivot.set_meta("base_z", z)
+			add_child(pivot)
+			# Arm down from the pivot under the panel, and the pedal face on it.
+			_tube(pivot, [Vector3.ZERO, Vector3(0, -0.16, 0.03)], 0.008, METAL)
+			_box(pivot, Vector3(0.075, 0.12, 0.012), Vector3(0, -0.17, 0.05), METAL)
+			# Tread strips on the pedal face.
+			for k in 4:
+				_box(pivot, Vector3(0.07, 0.006, 0.004), Vector3(0, -0.215 + k * 0.03, 0.058), DARK)
+			pivot.rotation.x = deg_to_rad(-20.0)
+			_pedals.append(pivot)
+	# Trim wheel: upright in the centre console below the panel, half showing through a
+	# slot, with the white tab-position mark moving beside it.
+	var console_z := -1.38
+	var cy: float = _fus_at(console_z).y + 0.12
+	_box(self, Vector3(0.12, 0.16, 0.36), Vector3(0, cy, console_z), PANEL)
+	_trim_wheel = Node3D.new()
+	_trim_wheel.position = Vector3(-0.025, cy + 0.08, console_z)
+	add_child(_trim_wheel)
+	var wheel := _cyl(_trim_wheel, 0.075, 0.022, Vector3.ZERO, DARK)
+	wheel.rotation_degrees.z = 90.0
+	for k in 16:
+		var a := TAU * k / 16.0
+		var rib := _cyl(_trim_wheel, 0.004, 0.026, Vector3(0, sin(a) * 0.075, cos(a) * 0.075), DARK)
+		rib.rotation_degrees.z = 90.0
+	_box(_trim_wheel, Vector3(0.024, 0.01, 0.012), Vector3(0, 0.074, 0), METAL)  # white index on the rim
+	_box(self, Vector3(0.006, 0.004, 0.12), Vector3(0.03, cy + 0.081, console_z), DARK)   # the scale
+	_trim_needle = Node3D.new()
+	_trim_needle.position = Vector3(0.03, cy + 0.085, console_z)
+	_trim_needle.set_meta("base_z", console_z)
+	add_child(_trim_needle)
+	_box(_trim_needle, Vector3(0.012, 0.006, 0.006), Vector3.ZERO, BODY)
+	_label(self, "NOSE DN", Vector3(0.05, cy + 0.084, console_z - 0.07))
+	# Fuel selector, on the floor further back: a plate and a handle pointing at BOTH.
+	var fz := -1.05
+	var fy: float = _fus_at(fz).y + 0.1
+	_box(self, Vector3(0.12, 0.01, 0.12), Vector3(0, fy, fz), PANEL)
+	_box(self, Vector3(0.02, 0.025, 0.09), Vector3(0, fy + 0.017, fz), ACCENT_RED)
+	var fl := Label3D.new()
+	fl.text = "LEFT  BOTH  RIGHT"
+	fl.font_size = 32
+	fl.pixel_size = 0.00028
+	fl.modulate = Color(0.9, 0.9, 0.86)
+	fl.position = Vector3(0, fy + 0.006, fz - 0.05)
+	fl.rotation_degrees.x = -90.0
+	add_child(fl)
+
+
+## A round tube along `points` (a polyline), its rings kept from twisting.
+func _tube(parent: Node3D, points: Array, radius: float, mat: int, segments := 8) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var n := points.size()
+	var rings := []
+	var up := Vector3.UP
+	for k in n:
+		var p: Vector3 = points[k]
+		var d: Vector3 = ((points[mini(k + 1, n - 1)] as Vector3) - (points[maxi(k - 1, 0)] as Vector3)).normalized()
+		if absf(d.dot(up)) > 0.95:
+			up = Vector3.FORWARD
+		var side := d.cross(up).normalized()
+		up = side.cross(d).normalized()
+		var ring := []
+		for j in segments:
+			var a := TAU * j / segments
+			var nrm := side * cos(a) + up * sin(a)
+			ring.append([p + nrm * radius, nrm])
+		rings.append(ring)
+	for k in n - 1:
+		for j in segments:
+			var a: Array = rings[k][j]
+			var b: Array = rings[k][(j + 1) % segments]
+			var c: Array = rings[k + 1][(j + 1) % segments]
+			var d: Array = rings[k + 1][j]
+			for v in [a, c, b, a, d, c]:
+				st.set_normal(v[1])
+				st.add_vertex(v[0])
+	# End caps.
+	for k in [0, n - 1]:
+		var p: Vector3 = points[k]
+		var dir: Vector3 = ((points[1] as Vector3) - (points[0] as Vector3)).normalized() * (-1.0 if k == 0 else 1.0)
+		if k == n - 1:
+			dir = ((points[n - 1] as Vector3) - (points[n - 2] as Vector3)).normalized()
+		for j in segments:
+			var a: Array = rings[k][j]
+			var b: Array = rings[k][(j + 1) % segments]
+			for v in [[p, dir], [a[0], dir], [b[0], dir]]:
+				st.set_normal(v[1])
+				st.add_vertex(v[0])
+	st.set_material(_mats[mat])
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
 
 
 func _cyl(parent: Node3D, radius: float, height: float, pos: Vector3, mat: int) -> MeshInstance3D:

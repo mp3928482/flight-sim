@@ -211,8 +211,13 @@ The aircraft model is generated entirely in code (`scripts/airframe.gd`):
     transponder
   - annunciator lights (AP, flaps, stall and others), flap position and trim indicators, and a
     wet compass on the glareshield
-  - a throttle knob and flap lever that move with your inputs, switches, circuit breakers, yokes
-    that follow the stick, and cabin trim, armrests and air vents
+  - flying controls modelled on a Cessna's, all moving with your inputs: ram's-horn yokes on
+    chrome shafts (moulded grips, push-to-talk and trim switch), rudder pedals with toe brakes
+    for both seats (they tip forward when you brake), and the elevator trim wheel in the centre
+    console with its position mark
+  - a push-pull throttle with a friction lock, a ribbed red mixture knob, carb heat, the flap
+    lever, the fuel selector on the floor (BOTH), switches, circuit breakers, and cabin trim,
+    armrests and air vents in a tan cabin
   - instrument lighting and a cabin flood light at dusk and night
 
 ## Runway lights and time of day
