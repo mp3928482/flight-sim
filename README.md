@@ -309,6 +309,10 @@ yours,** unless you turn on the autothrottle.
   the amphibian:
   - It plans a glidepath of 3° from up to 7 km out, shortening the final where a valley bends,
     and steepening it (up to 7°) only if the ground under it needs that.
+  - Already lined up for either end (within 1 km and 30° of its extended centreline, 1.5–20 km
+    out, with no more than 10 kt of tailwind), it lands on that end straight in, whatever the
+    distance, as long as it can get down from there on a path of 7° or less. Too high for that,
+    it says how high and goes round.
   - If you're already out on the approach side, it turns straight onto the extended centreline.
     Otherwise it flies to the field first, along the lowest way it can find (lakes and valleys
     rather than over ridges), then outbound along the approach, and turns back in towards the
@@ -431,6 +435,19 @@ climbs out over the water first. Started 200 ft over the runway on its heading, 
 | Trainer, off runway 31 | 50 kt, 93 ft/min, 5 m left, 15 m past |
 | Trainer, off runway 13 | 47 kt, 147 ft/min, 4 m left, 4 m short |
 | Amphibian, off runway 31 | 53 kt, 126 ft/min, 2 m left, 7 m past |
+
+Lined up 3 nm out and engaging the approach, it used to fly overhead and round the whole circuit:
+inside 5.6 km it didn't count as already on the approach, and lined up for runway 28 it went
+round to land into the wind on 10. It now lands straight in (light easterly, 8 kt):
+
+| Flight, 3 nm out | Touchdown |
+|---|---|
+| Fast single, runway 28 at 1,800 ft (tailwind) | 73 kt, 80 ft/min, 3 m right, 129 m past |
+| Fast single, runway 10 at 1,800 ft | 69 kt, 112 ft/min, 2 m right, 71 m past |
+| Fast single, runway 10 at 1,000 ft | 69 kt, 91 ft/min, 2 m left, 57 m past |
+| Fast single, runway 28 at 500 ft (under the glidepath) | 71 kt, 112 ft/min, 1 m left, 123 m past |
+| Trainer, runway 28 at 1,800 ft | 50 kt, 120 ft/min, 2 m right, 58 m past |
+| Fast single, runway 28 at 3,500 ft | 1,300 ft too high: goes round, lands on 10 |
 
 ## Map
 

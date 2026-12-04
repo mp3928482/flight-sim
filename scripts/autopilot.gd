@@ -208,6 +208,18 @@ func start_approach() -> void:
 	var msg := "Autopilot: approach runway %s at %s, glidepath %.1f°" % [approach.runway, approach.icao, approach.gs_deg]
 	if approach.too_steep:
 		msg += " (high ground on final: steep)"
+	if _straight_in(approach):
+		msg += ", straight in"
+	else:
+		# Lined up for a runway, but too high to get down from here: say so, or the
+		# circuit it flies instead looks like it's ignoring the runway ahead.
+		for e in [_plan_end(destination_info(), approach.heading), _plan_end(destination_info(), fposmod(approach.heading + 180.0, 360.0))]:
+			var p3 := _ac.global_position + _ac.origin_offset
+			var s: float = (Vector2(p3.x, p3.z) - (e.aim as Vector2)).dot(e.dir)
+			var high := _too_high_by(e, s)
+			if high > 0.0 and _straight_in_ignoring_height(e):
+				msg += ". %d ft too high for a straight-in to runway %s: going round" % [roundi(high * 3.28084 / 100.0) * 100, e.runway]
+				break
 	_ac.notice.emit(msg)
 
 
@@ -229,7 +241,45 @@ func _plan_approach() -> Dictionary:
 	var best: Dictionary = ends[0]
 	if best.gs_deg > 4.0 and ends[1].gs_deg < best.gs_deg - 0.5 and head.call(ends[1]) > -10.0:
 		best = ends[1]
+	# Already lined up for one end, with no more than 10 kt of tailwind: that one, straight in.
+	for e in ends:
+		if _straight_in(e) and head.call(e) > -10.0:
+			return e
 	return best
+
+
+## Whether the aircraft is lined up for a straight-in to this runway end: on its extended
+## centreline (within 1 km and 30°), 1.5–20 km out, and not so high it can't get down
+## (a path of 7° at most).
+func _straight_in_ignoring_height(e: Dictionary) -> bool:
+	var a := _ac
+	if a.on_ground:
+		return false
+	var p3 := a.global_position + a.origin_offset
+	var rel := Vector2(p3.x, p3.z) - (e.aim as Vector2)
+	var s: float = rel.dot(e.dir)
+	var x: float = rel.dot(e.right)
+	var v := Vector2(a.linear_velocity.x, a.linear_velocity.z)
+	var trk := rad_to_deg(atan2(v.x, -v.y)) if v.length() > 15.0 else a.heading_deg()
+	if absf(wrapf(trk - float(e.heading), -180.0, 180.0)) > 30.0:
+		return false
+	if s > -1500.0 or s < -20000.0 or absf(x) > maxf(1000.0, -s * 0.15):
+		return false
+	return true
+
+
+func _straight_in(e: Dictionary) -> bool:
+	if not _straight_in_ignoring_height(e):
+		return false
+	var p3 := _ac.global_position + _ac.origin_offset
+	return _too_high_by(e, (Vector2(p3.x, p3.z) - (e.aim as Vector2)).dot(e.dir)) <= 0.0
+
+
+## How far above the steepest path it could still come down (7°, or the glidepath plus
+## 1°, if steeper) it is, `s` metres along runway end `e`'s final approach.
+func _too_high_by(e: Dictionary, s: float) -> float:
+	var above: float = _ac.global_position.y - float(e.elev)
+	return above + s * tan(deg_to_rad(maxf(7.0, float(e.gs_deg) + 1.0)))
 
 
 func _plan_end(info: Dictionary, land: float) -> Dictionary:
@@ -635,7 +685,7 @@ func _approach_guidance(delta: float) -> Dictionary:
 		# (in the mountains, the way in is usually along the valley the runway lies in).
 		var to_field: Vector2 = approach.field - here
 		var heading_ok := absf(wrapf(cur_track - course, -180.0, 180.0)) < 100.0
-		if s < -faf_d * 0.8 and (heading_ok or absf(x) > 1500.0):
+		if (s < -faf_d * 0.8 and (heading_ok or absf(x) > 1500.0)) or _straight_in(approach):
 			phase = "LOC"
 		elif to_field.length() < 1500.0:
 			phase = "OUTB"
