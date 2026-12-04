@@ -210,7 +210,13 @@ The aircraft model is generated entirely in code (`scripts/airframe.gd`):
     MSA; COM/NAV; an autopilot head showing its mode, heading bug and altitude; and a mode C
     transponder
   - annunciator lights (AP, flaps, stall and others), flap position and trim indicators, and a
-    wet compass on the glareshield
+    wet compass on the glareshield: a drum-shaped case with a curved window, a card that lags
+    a turn, overshoots and settles as a floating card does, and a deviation card under it
+  - the round gauges mounted like real ones: raised bezels, glass that catches the light,
+    adjustment knobs (altimeter pressure setting, heading set and bug, attitude caging, clock)
+    and screws; tapered pointers with counterweights; an attitude indicator with a bank scale
+    and sky pointer, an altimeter with a Kollsman window and 10,000 ft pointer, a heading
+    indicator with 45° marks and an aeroplane symbol, and a turn coordinator's aeroplane
   - flying controls modelled on a Cessna's, all moving with your inputs: ram's-horn yokes on
     chrome shafts (moulded grips, push-to-talk and trim switch), rudder pedals with toe brakes
     for both seats (they tip forward when you brake), and the elevator trim wheel in the centre

@@ -660,6 +660,7 @@ func _build_cockpit() -> void:
 	_gauge(panel, "radio", Vector2i(600, 800), 0.20, Vector3(0.215, 0.03, 0.006))
 	_gauge(panel, "annun", Vector2i(400, 480), 0.11, Vector3(0.40, 0.085, 0.006))
 
+	_build_gauge_hardware(panel)
 	_build_switches(panel)
 	_build_engine_controls(panel)
 	_build_compass(panel)
@@ -881,13 +882,94 @@ func _build_engine_controls(panel: Node3D) -> void:
 		_label(panel, "GEAR", Vector3(-0.17, -0.145, 0.004))
 
 
-## The wet compass, sitting on the glareshield.
+## Each round instrument as a real one is mounted: a raised black bezel ring, a glass
+## cover that catches the light, its adjustment knobs, and the screws holding it in.
+func _build_gauge_hardware(panel: Node3D) -> void:
+	# [centre in the panel, dial radius, knobs: angles (°, 0 = right, clockwise) on the bezel]
+	var six_px := 0.44 / 1200.0
+	var six := func(px: float, py: float) -> Vector3:
+		return Vector3(-0.22 + (px - 600.0) * six_px, 0.095 - (py - 250.0) * six_px, 0.006)
+	var r6 := 108.0 * six_px
+	var gauges := [
+		[six.call(200, 125), r6, []],              # airspeed
+		[six.call(600, 125), r6, [90.0]],          # attitude: the caging knob at the bottom
+		[six.call(1000, 125), r6, [135.0]],        # altimeter: the pressure-setting knob
+		[six.call(200, 375), r6, []],              # turn coordinator
+		[six.call(600, 375), r6, [135.0, 45.0]],   # heading: set knob and heading bug
+		[six.call(1000, 375), r6, []],             # vertical speed
+		[Vector3(0.055, 0.14, 0.006), 0.08 * 108.0 / 256.0, []],     # tach
+		[Vector3(0.055, 0.05, 0.006), 0.065 * 108.0 / 256.0, [135.0]],  # clock: its winder
+	]
+	var bezel_mat := _mat(Color(0.06, 0.06, 0.065), 0.45)
+	var glass := _mat(Color(0.7, 0.75, 0.8, 0.035), 0.04)
+	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass.metallic_specular = 1.0
+	glass.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	for g in gauges:
+		var c: Vector3 = g[0]
+		var r: float = g[1]
+		var ring := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = r * 0.99
+		tm.outer_radius = r * 1.16
+		tm.rings = 32
+		tm.ring_segments = 8
+		tm.material = bezel_mat
+		ring.mesh = tm
+		ring.rotation_degrees.x = 90.0
+		ring.scale = Vector3(1.0, 0.45, 1.0)   # flattened against the panel
+		ring.position = c + Vector3(0, 0, 0.004)
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		panel.add_child(ring)
+		var gl := MeshInstance3D.new()
+		var disc := CylinderMesh.new()
+		disc.top_radius = r * 1.02
+		disc.bottom_radius = r * 1.02
+		disc.height = 0.0006
+		disc.radial_segments = 32
+		disc.material = glass
+		gl.mesh = disc
+		gl.rotation_degrees.x = 90.0
+		gl.position = c + Vector3(0, 0, 0.0065)
+		gl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		panel.add_child(gl)
+		for a: float in g[2]:
+			var d := Vector2.from_angle(deg_to_rad(a))
+			var kp := c + Vector3(d.x, -d.y, 0) * r * 1.3 + Vector3(0, 0, 0.008)
+			var knob := _cyl(panel, r * 0.17, 0.014, kp, DARK)
+			knob.rotation_degrees.x = 90.0
+			for k in 10:   # knurling
+				var ka := TAU * k / 10.0
+				_box(panel, Vector3(0.0012, 0.0012, 0.012), kp + Vector3(cos(ka), sin(ka), 0) * r * 0.17, DARK)
+		# Mounting screws in the corners.
+		for q in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+			var sp := c + Vector3(q.x, q.y, 0) * r * 1.13 + Vector3(0, 0, 0.002)
+			var screw := _cyl(panel, r * 0.06, 0.003, sp, METAL)
+			screw.rotation_degrees.x = 90.0
+
+
+## The wet compass, on a bracket on the glareshield: a black drum-shaped case with the
+## card floating behind a curved window, a lubber line, and the deviation card under it.
 func _build_compass(panel: Node3D) -> void:
-	var c := Vector3(0.0, PANEL_TOP + 0.06, 0.045)
-	_box(panel, Vector3(0.075, 0.055, 0.06), c, DARK)
-	_box(panel, Vector3(0.02, 0.03, 0.03), c - Vector3(0, 0.04, 0), DARK)
+	var c := Vector3(0.0, PANEL_TOP + 0.062, 0.045)
+	# Bracket: a foot on the glareshield and a short post.
+	_box(panel, Vector3(0.05, 0.006, 0.04), c - Vector3(0, 0.047, 0), DARK)
+	_box(panel, Vector3(0.014, 0.03, 0.014), c - Vector3(0, 0.03, 0), DARK)
+	# The case: a drum lying across the aircraft, with flat ends and a filler cap on top.
+	var drum := _cyl(panel, 0.03, 0.07, c, DARK)
+	drum.rotation_degrees.z = 90.0
+	drum.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	for sx in [-1.0, 1.0]:
+		var end_cap := _cyl(panel, 0.031, 0.004, c + Vector3(sx * 0.036, 0, 0), METAL)
+		end_cap.rotation_degrees.z = 90.0
+	var filler := _cyl(panel, 0.006, 0.006, c + Vector3(0, 0.031, 0), METAL)
+	filler.rotation_degrees.x = 0.0
+	# Window frame round the card.
+	_box(panel, Vector3(0.058, 0.004, 0.006), c + Vector3(0, 0.0135, 0.0285), DARK)
+	_box(panel, Vector3(0.058, 0.004, 0.006), c + Vector3(0, -0.0135, 0.0285), DARK)
+	# The card (drawn by Instruments, "compass").
 	var vp := SubViewport.new()
-	vp.size = Vector2i(240, 100)
+	vp.size = Vector2i(300, 110)
 	vp.disable_3d = true
 	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	var g: Control = preload("res://scripts/instruments.gd").new()
@@ -899,15 +981,42 @@ func _build_compass(panel: Node3D) -> void:
 	add_child(vp)
 	_viewports.append(vp)
 	var quad := QuadMesh.new()
-	quad.size = Vector2(0.05, 0.0208)
+	quad.size = Vector2(0.052, 0.019)
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = vp.get_texture()
-	m.roughness = 0.2
+	m.roughness = 0.5
 	quad.material = m
+	_gauge_mats.append(m)
 	var qi := MeshInstance3D.new()
 	qi.mesh = quad
-	qi.position = c + Vector3(0, 0, 0.0305)
+	qi.position = c + Vector3(0, 0, 0.0302)
 	panel.add_child(qi)
+	# Curved glass over the window.
+	var glass := _mat(Color(0.75, 0.8, 0.85, 0.1), 0.03)
+	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass.metallic_specular = 1.0
+	var gm := MeshInstance3D.new()
+	var gc := CylinderMesh.new()
+	gc.top_radius = 0.0322
+	gc.bottom_radius = 0.0322
+	gc.height = 0.056
+	gc.radial_segments = 24
+	gc.material = glass
+	gm.mesh = gc
+	gm.rotation_degrees.z = 90.0
+	gm.position = c
+	gm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	panel.add_child(gm)
+	# Deviation card in its holder below: "FOR N 30 60 ... STEER ...".
+	_box(panel, Vector3(0.05, 0.014, 0.002), c + Vector3(0, -0.048, 0.022), BODY)
+	var dl := Label3D.new()
+	dl.text = "FOR  N  30  60  E  120 150\nSTEER 0  29  58  91 121 152"
+	dl.font_size = 24
+	dl.pixel_size = 0.00007
+	dl.modulate = Color(0.1, 0.1, 0.1)
+	dl.outline_size = 0
+	dl.position = c + Vector3(0, -0.048, 0.0235)
+	panel.add_child(dl)
 
 
 func _build_yokes() -> void:

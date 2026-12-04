@@ -92,7 +92,7 @@ func _airspeed(c: Vector2) -> void:
 	for kt in range(40, int(_asi_max) + 1, 10):
 		_tick(c, _asi(kt), R - (18 if kt % 20 == 0 else 11), R - 2, 2)
 		if kt % label_step == 0:
-			_text_at(c + Vector2.from_angle(_asi(kt)) * (R - 38), str(kt), 20)
+			_text_at(c + Vector2.from_angle(_asi(kt)) * (R - 36), str(kt), 21)
 	_caption(c, "AIRSPEED", "KNOTS")
 	_needle(c, _asi(aircraft.ias * 1.94384), R - 10, 4)
 
@@ -125,15 +125,38 @@ func _attitude(c: Vector2) -> void:
 		draw_line(Vector2(-half, horizon_y), Vector2(half, horizon_y), INK, 2.0, true)
 	for p in [-20, -15, -10, -5, 5, 10, 15, 20]:
 		var y := (pitch - float(p)) * k
-		if absf(y) < R * 0.62:
-			var w := 26.0 if p % 10 == 0 else 12.0
+		if absf(y) < R * 0.55:
+			var w := 24.0 if p % 10 == 0 else 11.0
 			draw_line(Vector2(-w, y), Vector2(w, y), INK, 2.0, true)
-	# The bank pointer turns with the horizon.
-	draw_colored_polygon(PackedVector2Array([Vector2(0, -R + 3), Vector2(-8, -R + 17), Vector2(8, -R + 17)]), INK)
+			if p % 10 == 0:
+				draw_string(_font, Vector2(-w - 26, y + 5), str(absi(p)), HORIZONTAL_ALIGNMENT_RIGHT, 22, 13, INK)
+				draw_string(_font, Vector2(w + 4, y + 5), str(absi(p)), HORIZONTAL_ALIGNMENT_LEFT, 22, 13, INK)
+	# The bank scale ring turns with the horizon too: sky above, ground below, and the
+	# sky pointer at its top.
 	draw_set_transform_matrix(Transform2D.IDENTITY)
-
-	for a in [-60, -30, -20, -10, 0, 10, 20, 30, 60]:
-		_tick(c, deg_to_rad(a - 90), R, R + 9, 3 if a % 30 == 0 else 2)
+	var ring_in := R * 0.8
+	# (In 3° segments, each coloured by which side of the horizon line it lies, in the
+	# rolled frame: the line through the ring's centre, as on a real instrument.)
+	for seg in 120:
+		var a0 := TAU * seg / 120.0
+		var a1 := TAU * (seg + 1) / 120.0
+		var mid := Vector2.from_angle((a0 + a1) * 0.5)
+		var up := mid.rotated(roll).y < 0.0
+		draw_colored_polygon(PackedVector2Array([c + Vector2.from_angle(a0) * ring_in, c + Vector2.from_angle(a0) * R,
+			c + Vector2.from_angle(a1) * R, c + Vector2.from_angle(a1) * ring_in]),
+			Color(0.16, 0.38, 0.7) if up else Color(0.18, 0.12, 0.07))
+	draw_set_transform_matrix(xf)
+	draw_colored_polygon(PackedVector2Array([Vector2(0, -ring_in + 1), Vector2(-8, -ring_in + 14), Vector2(8, -ring_in + 14)]), ORANGE)
+	draw_set_transform_matrix(Transform2D.IDENTITY)
+	# Fixed bank marks round the top: 10, 20, 30, 45 (triangles) and 60.
+	for a in [-60, -45, -30, -20, -10, 10, 20, 30, 45, 60]:
+		var r0 := R - (14.0 if absi(a) % 30 == 0 else 9.0)
+		if absi(a) == 45:
+			var d := Vector2.from_angle(deg_to_rad(a - 90))
+			draw_colored_polygon(PackedVector2Array([c + d * (R - 12), c + d * R + d.orthogonal() * 4, c + d * R - d.orthogonal() * 4]), INK)
+		else:
+			_tick(c, deg_to_rad(a - 90), r0, R, 3.0 if absi(a) % 30 == 0 else 2.0)
+	draw_colored_polygon(PackedVector2Array([c + Vector2(0, -R + 14), c + Vector2(-8, -R + 1), c + Vector2(8, -R + 1)]), INK)
 	# Fixed miniature aircraft.
 	draw_line(c + Vector2(-62, 0), c + Vector2(-22, 0), ORANGE, 5.0, true)
 	draw_line(c + Vector2(22, 0), c + Vector2(62, 0), ORANGE, 5.0, true)
@@ -149,9 +172,23 @@ func _altimeter(c: Vector2) -> void:
 		_tick(c, -PI / 2.0 + TAU * n / 50.0, R - (16 if n % 5 == 0 else 9), R - 2, 2)
 	for n in 10:
 		_text_at(c + Vector2.from_angle(-PI / 2.0 + TAU * n / 10.0) * (R - 34), str(n), 24)
-	_caption(c, "ALT", "%05d FT" % maxi(int(ft), 0))
-	_needle(c, -PI / 2.0 + TAU * fposmod(ft, 10000.0) / 10000.0, R * 0.5, 8)  # thousands
-	_needle(c, -PI / 2.0 + TAU * fposmod(ft, 1000.0) / 1000.0, R - 12, 4)    # hundreds
+	_text_at(c + Vector2(0, -40), "ALT", 13, DIM)
+	_text_at(c + Vector2(0, -26), "100 FEET", 10, DIM)
+	# Kollsman window: the pressure setting, in inches of mercury.
+	var kw := Rect2(c + Vector2(30, -11), Vector2(44, 22))
+	draw_rect(kw, Color(0.01, 0.01, 0.01))
+	draw_rect(kw, Color(0.35, 0.35, 0.36), false, 2.0)
+	draw_string(_font, kw.position + Vector2(3, 16), "29.92", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, INK)
+	_text_at(c + Vector2(0, 46), "CALIBRATED TO", 9, DIM)
+	_text_at(c + Vector2(0, 57), "20,000 FEET", 9, DIM)
+	# Ten-thousands: a thin pointer with a triangle at its tip, reaching the dial's edge.
+	var a10 := -PI / 2.0 + TAU * fposmod(ft, 100000.0) / 100000.0
+	var d10 := Vector2.from_angle(a10)
+	draw_line(c, c + d10 * (R - 6), INK, 1.5, true)
+	draw_colored_polygon(PackedVector2Array([c + d10 * (R - 2), c + d10 * (R - 16) + d10.orthogonal() * 6,
+		c + d10 * (R - 16) - d10.orthogonal() * 6]), INK)
+	_needle(c, -PI / 2.0 + TAU * fposmod(ft, 10000.0) / 10000.0, R * 0.52, 7)  # thousands
+	_needle(c, -PI / 2.0 + TAU * fposmod(ft, 1000.0) / 1000.0, R - 12, 3.5)    # hundreds
 
 
 func _turn(c: Vector2) -> void:
@@ -159,15 +196,20 @@ func _turn(c: Vector2) -> void:
 	# Standard rate (3°/s, a 2-minute full turn) shows as a 20° tilt.
 	var rate := -rad_to_deg(aircraft.angular_velocity.y)
 	var tilt := deg_to_rad(clampf(rate / 3.0 * 20.0, -40.0, 40.0))
+	# Level marks, and the standard-rate marks 20° below them.
 	for a in [0.0, 20.0, 160.0, 180.0]:
-		_tick(c, deg_to_rad(a), R - 22, R - 4, 4)
-	_text_at(c + Vector2(-R + 22, 38), "L", 20)
-	_text_at(c + Vector2(R - 22, 38), "R", 20)
+		_tick(c, deg_to_rad(a), R - 20, R - 3, 5)
+	_text_at(c + Vector2(-R + 24, 44), "L", 19)
+	_text_at(c + Vector2(R - 24, 44), "R", 19)
+	# The little aeroplane, seen from behind: wings, fuselage and fin.
 	draw_set_transform(c, tilt)
-	draw_line(Vector2(-70, 0), Vector2(70, 0), INK, 5.0, true)
-	draw_line(Vector2(0, -8), Vector2(0, -24), INK, 4.0, true)
-	draw_circle(Vector2.ZERO, 9, INK)
+	draw_colored_polygon(PackedVector2Array([Vector2(-72, -3), Vector2(-12, -5), Vector2(12, -5), Vector2(72, -3),
+		Vector2(72, 3), Vector2(12, 4), Vector2(-12, 4), Vector2(-72, 3)]), INK)
+	draw_circle(Vector2.ZERO, 11, INK)
+	draw_colored_polygon(PackedVector2Array([Vector2(-4, -8), Vector2(-2, -26), Vector2(2, -26), Vector2(4, -8)]), INK)
+	draw_colored_polygon(PackedVector2Array([Vector2(-20, -10), Vector2(20, -10), Vector2(18, -6), Vector2(-18, -6)]), INK)
 	draw_set_transform_matrix(Transform2D.IDENTITY)
+	_text_at(c + Vector2(0, 30), "D.C. ELEC.", 9, DIM)
 	# Slip/skid ball, which settles toward the apparent gravity.
 	var tube := Rect2(c + Vector2(-52, 46), Vector2(104, 22))
 	draw_rect(tube, Color(0.85, 0.85, 0.78))
@@ -175,8 +217,9 @@ func _turn(c: Vector2) -> void:
 	draw_line(c + Vector2(12, 46), c + Vector2(12, 68), FACE, 2)
 	var ball_x := clampf(-aircraft.lateral_g * 160.0, -41.0, 41.0)
 	draw_circle(c + Vector2(ball_x, 57), 10, FACE)
-	_text_at(c + Vector2(0, -58), "TURN COORDINATOR", 13, DIM)
-	_text_at(c + Vector2(0, 88), "2 MIN", 13, DIM)
+	_text_at(c + Vector2(0, -56), "TURN COORDINATOR", 12, DIM)
+	_text_at(c + Vector2(0, 82), "2 MIN", 12, DIM)
+	_text_at(c + Vector2(0, 94), "NO PITCH INFORMATION", 8, DIM)
 
 
 func _heading(c: Vector2) -> void:
@@ -190,10 +233,19 @@ func _heading(c: Vector2) -> void:
 			draw_set_transform(c, a + PI / 2.0)
 			draw_string(_font, Vector2(-30, -R + 44), label, HORIZONTAL_ALIGNMENT_CENTER, 60, 22, INK)
 			draw_set_transform_matrix(Transform2D.IDENTITY)
-	draw_colored_polygon(PackedVector2Array([c + Vector2(0, -R + 2), c + Vector2(-7, -R - 10), c + Vector2(7, -R - 10)]), ORANGE)
-	draw_line(c + Vector2(0, -30), c + Vector2(0, 30), ORANGE, 4.0, true)
-	draw_line(c + Vector2(-26, -4), c + Vector2(26, -4), ORANGE, 4.0, true)
-	draw_line(c + Vector2(-11, 24), c + Vector2(11, 24), ORANGE, 3.0, true)
+	# Lubber line at the top and white marks every 45° on the fixed bezel ring.
+	draw_colored_polygon(PackedVector2Array([c + Vector2(0, -R + 16), c + Vector2(-7, -R + 1), c + Vector2(7, -R + 1)]), ORANGE)
+	for k in range(1, 8):
+		var d := Vector2.from_angle(-PI / 2.0 + TAU * k / 8.0)
+		draw_colored_polygon(PackedVector2Array([c + d * (R - 2), c + d * (R + 9) + d.orthogonal() * 5, c + d * (R + 9) - d.orthogonal() * 5]), INK)
+	# The aeroplane in the middle, pointing up the lubber line.
+	var plane := PackedVector2Array([Vector2(0, -34), Vector2(4, -26), Vector2(4, -8), Vector2(30, 2), Vector2(30, 7),
+		Vector2(4, 3), Vector2(3, 22), Vector2(12, 28), Vector2(12, 32), Vector2(0, 30), Vector2(-12, 32),
+		Vector2(-12, 28), Vector2(-3, 22), Vector2(-4, 3), Vector2(-30, 7), Vector2(-30, 2), Vector2(-4, -8), Vector2(-4, -26)])
+	var pts := PackedVector2Array()
+	for q in plane:
+		pts.append(c + q)
+	draw_colored_polygon(pts, ORANGE)
 
 
 func _vsi(c: Vector2) -> void:
@@ -204,9 +256,10 @@ func _vsi(c: Vector2) -> void:
 		if big and f != 0:
 			_text_at(c + Vector2.from_angle(_vs(f)) * (R - 36), str(absi(f) / 100), 20)
 	_text_at(c + Vector2.from_angle(_vs(0)) * (R - 34), "0", 22)
-	_text_at(c + Vector2(18, -30), "UP", 14, DIM)
-	_text_at(c + Vector2(18, 32), "DN", 14, DIM)
-	_caption(c, "VERT SPEED", "100 FT/MIN")
+	_text_at(c + Vector2(-46, -26), "UP", 13, DIM)
+	_text_at(c + Vector2(-46, 28), "DN", 13, DIM)
+	_text_at(c + Vector2(22, -22), "VERTICAL SPEED", 10, DIM)
+	_text_at(c + Vector2(22, 24), "100 FT PER MIN", 10, DIM)
 	_needle(c, _vs(aircraft.linear_velocity.y * 196.85), R - 10, 4)
 
 
@@ -280,11 +333,10 @@ func _engine() -> void:
 			_tick(c, lerpf(a0, a1, t / 4.0), r * 0.68, r * 0.84, 2)
 		_text_at(c + Vector2(-r * 0.62, -r * 0.18), sp[4][0], 15)
 		_text_at(c + Vector2(r * 0.62, -r * 0.18), sp[4][1], 15)
-		_text_at(c + Vector2(0, -r * 0.52), sp[0], 16, DIM)
-		_text_at(c + Vector2(0, r * 0.4), sp[1], 13, DIM)
+		_text_at(c + Vector2(0, r * 0.3), sp[0], 14, DIM)
+		_text_at(c + Vector2(0, r * 0.52), sp[1], 11, DIM)
 		var a := lerpf(a0, a1, clampf(sp[2], 0.0, 1.0))
-		draw_line(c, c + Vector2.from_angle(a) * r * 0.86, INK, 3.0, true)
-		draw_circle(c, 5, Color(0.2, 0.2, 0.2))
+		_needle(c, a, r * 0.86, 2.0)
 
 
 func _radio() -> void:
@@ -448,22 +500,47 @@ func _annunciators() -> void:
 	_text_at(Vector2(tx, top + 258), "TRIM", 16, DIM)
 
 
+var _card := -1.0       # the wet compass card's heading, swinging after the aircraft's
+var _card_rate := 0.0
+
+
 func _compass() -> void:
-	# The card turns behind a lubber line; numbers every 30°, ticks every 5°.
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0.9, 0.88, 0.8))
-	var hdg: float = aircraft.heading_deg()
+	# The card floats in liquid: it lags a turn, overshoots and settles, and swings about
+	# in turbulence. Numbers every 30° (the 0 dropped: 3 for 030), ticks every 5°.
+	var truth: float = aircraft.heading_deg()
+	var dt := get_process_delta_time()
+	if _card < 0.0:
+		_card = truth
+	var err := wrapf(truth - _card, -180.0, 180.0)
+	_card_rate += (err * 6.0 - _card_rate * 2.4) * dt
+	_card = fposmod(_card + _card_rate * dt, 360.0)
+	var hdg := _card
+	# The card, lit from above: darker towards the bottom edge, curving away at the sides.
+	for k in 10:
+		draw_rect(Rect2(0, size.y * k / 10.0, size.x, size.y / 10.0 + 1), Color(0.93, 0.91, 0.84).darkened(k * 0.025))
 	var px_per_deg := size.x / 60.0
 	for d in range(int(hdg) - 40, int(hdg) + 41):
 		if d % 5 != 0:
 			continue
-		var x := size.x / 2.0 + (d - hdg) * px_per_deg
+		# A drum: marks bunch up towards the sides.
+		var u := clampf((d - hdg) / 40.0, -1.0, 1.0)
+		var x := size.x / 2.0 + sin(u * PI * 0.5) * size.x * 0.5
 		var big := d % 10 == 0
-		draw_line(Vector2(x, 0), Vector2(x, 22 if big else 12), Color(0.05, 0.05, 0.05), 3.0 if big else 2.0)
+		var ink := Color(0.06, 0.06, 0.06, 1.0 - absf(u) * 0.5)
+		draw_line(Vector2(x, 0), Vector2(x, 26 if big else 14), ink, 3.0 if big else 2.0)
 		if posmod(d, 30) == 0:
 			var a := posmod(d, 360)
 			var label: String = {0: "N", 90: "E", 180: "S", 270: "W"}.get(a, str(a / 10))
-			draw_string(_font, Vector2(x - 40, size.y * 0.72), label, HORIZONTAL_ALIGNMENT_CENTER, 80, 44, Color(0.05, 0.05, 0.05))
-	draw_line(Vector2(size.x / 2.0, 0), Vector2(size.x / 2.0, size.y), Color(0.85, 0.1, 0.05), 4.0)
+			var fs := int(46 * (1.0 - absf(u) * 0.35))
+			draw_string(_font, Vector2(x - 40, size.y * 0.78), label, HORIZONTAL_ALIGNMENT_CENTER, 80, fs, ink)
+	# The lubber line, a wire across the window in front of the card.
+	draw_line(Vector2(size.x / 2.0, 0), Vector2(size.x / 2.0, size.y), Color(0.12, 0.12, 0.12), 3.0)
+	draw_line(Vector2(size.x / 2.0 + 2, 0), Vector2(size.x / 2.0 + 2, size.y), Color(0, 0, 0, 0.25), 2.0)
+	# Shading at the window's ends, where the drum turns away.
+	for k in 8:
+		var w := size.x * 0.03
+		draw_rect(Rect2(k * w * 0.5, 0, w, size.y), Color(0, 0, 0, 0.09))
+		draw_rect(Rect2(size.x - w - k * w * 0.5, 0, w, size.y), Color(0, 0, 0, 0.09))
 
 
 # ---------------------------------------------------------------- helpers
@@ -475,9 +552,13 @@ func _bezel(c: Vector2) -> void:
 		var sp := c + Vector2(R + 4, R + 4) * Vector2([1, -1][k % 2], [1, -1][k / 2])
 		draw_circle(sp, 6, Color(0.3, 0.3, 0.32))
 		draw_line(sp - Vector2(4, 0), sp + Vector2(4, 0), Color(0.1, 0.1, 0.1), 2.0)
-	draw_circle(c, R + 12, Color(0.2, 0.2, 0.21))
-	draw_circle(c, R + 12, Color(0.05, 0.05, 0.05), false, 2.0, true)
+	draw_circle(c, R + 12, Color(0.03, 0.03, 0.03))
 	draw_circle(c, R, FACE)
+	# A faint sheen towards the middle of the dial, and the shadow the bezel casts on it.
+	for k in 6:
+		draw_circle(c + Vector2(-R * 0.15, -R * 0.2), R * (0.75 - k * 0.11), Color(1, 1, 1, 0.012))
+	for k in 5:
+		draw_circle(c, R - k * 1.6, Color(0, 0, 0, 0.18), false, 2.0, true)
 
 
 func _tick(c: Vector2, a: float, r0: float, r1: float, w: float, col := INK) -> void:
@@ -485,9 +566,21 @@ func _tick(c: Vector2, a: float, r0: float, r1: float, w: float, col := INK) -> 
 	draw_line(c + d * r0, c + d * r1, col, w, true)
 
 
-func _needle(c: Vector2, a: float, length: float, w: float) -> void:
-	draw_line(c - Vector2.from_angle(a) * 14.0, c + Vector2.from_angle(a) * length, INK, w, true)
-	draw_circle(c, 7, Color(0.18, 0.18, 0.18))
+## A tapered white pointer with a black counterweight tail and a domed hub.
+func _needle(c: Vector2, a: float, length: float, w: float, col := INK) -> void:
+	var d := Vector2.from_angle(a)
+	var n := d.orthogonal()
+	var half := w * 0.9 + 1.5
+	# Soft shadow first: the pointer stands a little off the dial.
+	var sh := Vector2(2.5, 3.5)
+	draw_colored_polygon(PackedVector2Array([c + sh - d * 22.0 + n * half, c + sh + d * (length - 8.0) + n * half * 0.55,
+		c + sh + d * length, c + sh + d * (length - 8.0) - n * half * 0.55, c + sh - d * 22.0 - n * half]), Color(0, 0, 0, 0.35))
+	draw_colored_polygon(PackedVector2Array([c - d * 22.0 + n * half * 1.3, c - d * 6.0 + n * half,
+		c - d * 6.0 - n * half, c - d * 22.0 - n * half * 1.3]), Color(0.08, 0.08, 0.08))
+	draw_colored_polygon(PackedVector2Array([c - d * 6.0 + n * half, c + d * (length - 9.0) + n * half * 0.55,
+		c + d * length, c + d * (length - 9.0) - n * half * 0.55, c - d * 6.0 - n * half]), col)
+	draw_circle(c, 9, Color(0.1, 0.1, 0.1))
+	draw_circle(c + Vector2(-2, -2), 5, Color(0.3, 0.3, 0.32))
 
 
 func _text_at(p: Vector2, text: String, font_size: int, col := INK) -> void:
