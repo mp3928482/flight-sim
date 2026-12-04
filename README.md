@@ -49,6 +49,10 @@ they dig in and flip you over (the gear horn stays quiet, since wheels up is rig
 water). Start it at a seaplane base from the menu, or land at one. Its floats are modelled as
 eight points along the keels, each with buoyancy, damping, planing lift and water drag
 (`_apply_floats` in `aircraft.gd`); on land, with the wheels up, the keels act as skids.
+On the water it leaves a **wake** (`scripts/wake.gd`, `shaders/wake.gdshader`): churned white
+water straight behind the floats, and the two arms of a V-shaped wake spreading out at about 19.5°
+to each side and fading over half a minute. Spray flies from the bows, most of it while
+ploughing through the hump, and the floats throw up a splash as they touch down.
 
 ## Worlds
 
@@ -312,14 +316,21 @@ yours,** unless you turn on the autothrottle.
     around a fixed point, so the circle doesn't drift towards the valley side, and the way
     it's already turning (or, if it's flying straight, towards the lower ground).
   - Before the turn back inbound it climbs high enough for the ground where that turn will go,
-    up to 900 m to the side of the outbound leg, not only the ground under the centreline.
+    up to 900 m to the side of the outbound leg (towards the lower ground, the way it turns),
+    not only the ground under the centreline.
+  - Planned from far away, the terrain near the field may not have loaded yet, so it plans the
+    approach again within 15 km. The HUD says so if that changes the glidepath.
   - It never goes below 500 ft over the ground of the next 2 km until it's on the glidepath,
     and holds altitude until the glidepath comes down to meet it.
   - It lowers flaps 10° lining up, 20° on the glidepath and full on short final, and the gear on
-    the glidepath (or raises the amphibian's wheels for the water). With the autothrottle on, it
-    slows to the approach speeds itself.
+    the glidepath (or raises the amphibian's wheels for the water). It **turns the autothrottle
+    on** when the approach starts (unless you fly with a throttle lever) and slows to the
+    approach speeds itself: without it the plane reaches 100 ft too fast and too high to land.
+  - If it turns onto the final approach above the glidepath (common in the mountains, where it
+    holds a terrain margin on the way in), it comes down faster to catch it, at up to about
+    1,300 ft/min, without letting the speed pass the top of the flap range.
   - **At 100 ft, autoland** (F4 turns it off and on; on by default) checks that the approach
-    is stabilised: within half the runway width plus 10 m of the centreline, within 40 ft of
+    is stabilised: within half the runway width plus 10 m of the centreline, within 50 ft of
     the glidepath, and between 6 kt slow and 15 kt fast on the final approach speed. Then it lands:
     - **Flare:** from about 4–10 ft above the runway (higher the faster it's sinking) it eases
       the sink rate down in proportion to the height, aiming to touch down at about 70 ft/min,
@@ -364,23 +375,39 @@ Approach test flights (autothrottle on, light breeze), all handing over at 100 f
 - **Amphibian into Charlotte Amalie harbour:** wheels up, within 2 m of the glidepath all the
   way down, 6 m off the lane centreline.
 
-Autoland test flights (autothrottle on, started 6–7 km out on the centreline; headless, at
-`--fixed-fps 120`). Touchdown is measured from the aiming point, 20% of the way down the runway:
+Autoland test flights (headless, at `--fixed-fps 120`). Touchdown is measured from the aiming
+point, 20% of the way down the runway. Started 6–7 km out on the centreline:
 
 | Flight | Touchdown | Stopped (8 kt) |
 |---|---|---|
-| Trainer, Meiringen 28, light breeze | 50 kt, 106 ft/min, 5 m left, 19 m past | 205 m past, 2 m off |
-| Trainer, Meiringen 28, gusty crosswind | 47 kt, 193 ft/min, 7 m left, 2 m past | 148 m past, 1 m off |
-| Fast single, Meiringen 28, rough day (25 kt) | 66 kt, 86 ft/min, 11 m left, 55 m past | 331 m past, 4 m off |
-| Fast single, St. Thomas 10 | 68 kt, 128 ft/min, 3 m left, 60 m past | 369 m past, on the centreline |
-| Fast single, Culebra 31 (787 m) | 70 kt, 108 ft/min, 3 m left, 91 m past | 465 m past, 165 m to spare |
-| Amphibian, Charlotte Amalie harbour | 51 kt, 130 ft/min, 1 m left, 5 m past | 398 m past, 14 m off the lane centre |
-| Trainer, full approach from the Interlaken air start to Reichenbach 03 (light breeze; again calm) | 48 kt, 95 ft/min (calm: 117), 2 m left | 197 m past (calm: 215 m), 4–6 m off |
+| Trainer, Meiringen 28, gusty crosswind | 49 kt, 186 ft/min, 4 m left, 34 m past | 178 m past, 1 m off |
+| Fast single, Meiringen 28, rough day (25 kt) | 74 kt, 102 ft/min, 17 m left, 81 m past | 391 m past, 3 m off |
+| Fast single, St. Thomas 10 | 69 kt, 125 ft/min, 3 m left, 59 m past | 362 m past, on the centreline |
+| Fast single, Culebra 31 (787 m) | 70 kt, 93 ft/min, 4 m left, 97 m past | 457 m past, 173 m to spare |
+| Amphibian, Charlotte Amalie harbour | 53 kt, 102 ft/min, 1 m left, 36 m past | 420 m past, 9 m off the lane centre |
 
-The full approach from the air start to Meiringen arrives about 100 ft above the glidepath
-at 100 ft (the terrain margin on the way in holds it high), so autoland hands over: "not
-stabilised". Before the circling fix, the Reichenbach approach flew into the valley side
-during the turn back inbound, 9 km out.
+And flown as a player would, from the air start: N for the destination, then H, H, without
+touching the autothrottle (approach mode turns it on):
+
+| Flight | Touchdown | Stopped (8 kt) |
+|---|---|---|
+| Trainer, Interlaken to Meiringen 28 | 49 kt, 120 ft/min, 4 m left, 27 m past | 185 m past |
+| Fast single, Interlaken to Meiringen 28 | 65 kt, 109 ft/min, 5 m left, 71 m past | 356 m past |
+| Trainer, Interlaken to Reichenbach 03 (4.1° glidepath) | 48 kt, 107 ft/min, 1 m left, 32 m past | 193 m past |
+| Fast single, Interlaken to Reichenbach 03 | 68 kt, 116 ft/min, 2 m right, 118 m past | 440 m past, 278 m to spare |
+| Amphibian, St. Thomas to Charlotte Amalie harbour | 51 kt, 139 ft/min, on the centreline | 421 m past |
+| Amphibian, St. Thomas to Beef Island 07 (40 km) | 53 kt, 103 ft/min, 3 m left, 17 m past | 200 m past |
+| Trainer, St. Thomas to Beef Island 07 | 49 kt, 101 ft/min, 6 m left, 17 m past | 172 m past |
+
+Getting there took four fixes to the approach itself:
+- **Autothrottle:** without it, every approach reached 100 ft too fast or too high to land.
+- **Turn back inbound:** it turned towards the higher ground, the opposite of the side the plan
+  chose. The Reichenbach approach flew into the valley side there, 9 km out.
+- **Terrain far away:** planned 40 km out, before the terrain near Beef Island had loaded, the
+  glidepath ran into a hill. The plan is now checked again within 15 km.
+- **Catching the glidepath from above:** in the mountains it turns onto the final approach high,
+  and at the old descent limit (about 750 ft/min) it was still 100 ft high at minimums. Once lined
+  up, it now comes down at up to about 1,300 ft/min, with full flap.
 
 ## Map
 
@@ -433,7 +460,8 @@ scripts/locations.gd    autoload: the list of locations, the current one, O to s
 data/locations/<id>/    location.json, plus osm/: baked land cover (one byte per pixel), roads
                         and railways, buildings, map labels, and (by the sea) distance to the shore
 tools/osm_bake.py       bakes a location's osm/ folder from an OpenStreetMap extract
-scripts/autopilot.gd    heading / navigation / approach / altitude autopilot, and autothrottle
+scripts/autopilot.gd    heading / navigation / approach / altitude autopilot, autoland, autothrottle
+scripts/wake.gd         the amphibian's wake, bow spray and touchdown splash on the water
 scripts/map.gd          pop-up moving map
 scripts/terrain.gd      procedural world: heightmap, collision, water, forests, farms, villages
 scripts/airfield.gd     runway, markings, lights, taxiway, apron, hangars, windsock (both worlds)

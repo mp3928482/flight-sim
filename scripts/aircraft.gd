@@ -249,6 +249,20 @@ func _ready() -> void:
 		if preset[0] == weather_name:
 			wind_from_deg = fposmod(prevailing_wind_deg + preset[2], 360.0)
 	_pending_reset = 1 if start_in_air else 0
+	if floats:
+		_add_wake.call_deferred()
+
+
+## Floats: a wake on the water, kept in the world node so it stays put as the
+## floating origin moves.
+func _add_wake() -> void:
+	var world := get_tree().get_first_node_in_group("world")
+	if world == null or not world.has_method("water_level"):
+		return
+	var wake: Node3D = preload("res://scripts/wake.gd").new()
+	wake.name = "Wake"
+	wake.aircraft = self
+	world.add_child(wake)
 
 
 ## Takes this aircraft type's settings from Fleet (flight model, engine, gear), and

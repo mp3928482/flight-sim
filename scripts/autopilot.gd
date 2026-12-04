@@ -73,6 +73,7 @@ var _accel_kt := 0.0
 var _safe_timer := 0.0
 var _safe_alt := 0.0       # terrain clearance on the way to the final approach
 var _floor_alt := 0.0      # the ground just ahead, plus 500 ft
+var _replanned := false   # planned again within 15 km, once the terrain there has loaded
 var _circle_dir := 0.0     # climbing in circles: 1 right, -1 left, 0 not circling
 var _circle_centre := Vector2.ZERO
 var _circle_r := 0.0
@@ -189,10 +190,14 @@ func start_approach() -> void:
 	lateral = "APR"
 	orbiting = false
 	approach_phase = "POSN"
+	_replanned = false
 	_circle_dir = 0.0
 	_safe_timer = 0.0
 	if autothrottle:
 		speed_target_kt = approach.speeds[0]
+	elif _ac.throttle_axis < 0 and not _ac.on_ground:
+		# The approach (and autoland) needs the approach speeds: the autothrottle flies them.
+		toggle_autothrottle()
 	var msg := "Autopilot: approach runway %s at %s, glidepath %.1f°" % [approach.runway, approach.icao, approach.gs_deg]
 	if approach.too_steep:
 		msg += " (high ground on final: steep)"
@@ -472,11 +477,16 @@ func fly(delta: float) -> void:
 	var stall := lerpf(float(v[2]), float(v[0]), clampf(a.flap_position / 3.0, 0.0, 1.0))
 	vs_cmd = minf(vs_cmd, (kt - (stall + (18.0 if a.flap_position < 0.5 else 10.0))) * 0.4)
 	vs_cmd = maxf(vs_cmd, (kt - (float(v[3]) + 6.0)) * 0.4)
+	if a.flap_position > 0.1:
+		# Flaps out: ease the descent before passing the top of the white arc.
+		vs_cmd = maxf(vs_cmd, (kt - (float(v[1]) - 4.0)) * 0.5)
 	if autothrottle:
 		# Climbing with the power at its limit: let the climb rate give way to hold speed.
 		vs_cmd = minf(vs_cmd, maxf((kt - (speed_target_kt - 6.0)) * 0.3, -0.5))
 	_pitch_int = clampf(_pitch_int + (vs_cmd - vs) * 0.012 * delta, deg_to_rad(-8.0), deg_to_rad(12.0))
-	var pitch_cmd := clampf(_pitch_int + (vs_cmd - vs) * 0.02, deg_to_rad(-10.0), deg_to_rad(15.0))
+	# (Down to 12° nose down when catching a glidepath from above, otherwise 10°.)
+	var nose_down := 12.0 if max_descent > MAX_VS + 0.5 else 10.0
+	var pitch_cmd := clampf(_pitch_int + (vs_cmd - vs) * 0.02, deg_to_rad(-nose_down), deg_to_rad(15.0))
 	var e := pitch_cmd - pitch
 	_elev_int = clampf(_elev_int + e * 0.6 * delta, -0.6, 0.6)
 	var elevator_cmd := clampf(_elev_int + 2.2 * e - 0.5 * q, -0.7, 0.7)
@@ -502,6 +512,19 @@ func _approach_guidance(delta: float) -> Dictionary:
 		if approach.is_empty():
 			_hold_heading()
 			return {}
+	# Planned from far away, the terrain near the field may not have loaded yet (it then
+	# reads as flat): plan the same runway end again once within 15 km, before the glidepath.
+	if not _replanned and approach_phase != "GS" and approach_phase not in ["LAND", "FLARE", "ROLL"]:
+		var info := destination_info()
+		if not info.is_empty() and info.distance < 15000.0:
+			_replanned = true
+			var again := _plan_end(info, approach.heading)
+			if absf(again.gs_deg - approach.gs_deg) > 0.05 or again.faf != approach.faf:
+				var msg := "Approach to runway %s re-planned for the terrain: glidepath %.1f°" % [again.runway, again.gs_deg]
+				if again.too_steep:
+					msg += " (steep)"
+				a.notice.emit(msg)
+			approach = again
 	var faf_d: float = approach.faf
 	var p3 := a.global_position + a.origin_offset
 	var rel := Vector2(p3.x, p3.z) - (approach.aim as Vector2)
@@ -553,7 +576,7 @@ func _approach_guidance(delta: float) -> Dictionary:
 				for d in [0.0, 300.0, 600.0, 900.0]:
 					for e in [-300.0, 0.0, 300.0, 600.0]:
 						var q: Vector2 = a1 + side * float(d) + (approach.dir as Vector2) * float(e)
-						_safe_alt = maxf(_safe_alt, world.terrain_height(q.x, q.y) + 300.0)
+						_safe_alt = maxf(_safe_alt, world.terrain_height(q.x, q.y) + 200.0)
 
 	var track := course
 	var phase := approach_phase
@@ -588,7 +611,7 @@ func _approach_guidance(delta: float) -> Dictionary:
 		var gain_m := lerpf(200.0, 1000.0, clampf(-s / 4000.0, 0.0, 1.0))
 		track = course - clampf(x / gain_m * 45.0, -45.0, 45.0)
 		if absf(wrapf(track - cur_track, -180.0, 180.0)) > 100.0:
-			track = cur_track + approach.turn * 60.0
+			track = cur_track - approach.turn * 60.0  # (outbound, a left turn heads to the approach's right)
 	if climbing_first:
 		# Too low to head off across the terrain: climb in circles here first, around a
 		# fixed point so the circle doesn't drift. Already turning: keep turning that way
@@ -632,7 +655,15 @@ func _approach_guidance(delta: float) -> Dictionary:
 	if phase == "GS" or phase == "LAND":
 		altitude_target = gs_alt
 		vs_ff = -gspeed * approach.tan_gs
-		max_descent = maxf(MAX_VS, -vs_ff + 2.0)
+		# Well above the glidepath (turning in high, in the mountains): come down faster to
+		# catch it, up to about 1,300 ft/min, rather than reach minimums still high.
+		var high := a.global_position.y - gs_alt
+		# (Only once established: lined up, near the centreline. Not in the turn onto it.)
+		var lined_up := absf(x) < 150.0 and absf(wrapf(cur_track - course, -180.0, 180.0)) < 20.0
+		max_descent = maxf(MAX_VS, -vs_ff + 2.0 + (clampf(high / 20.0, 0.0, 3.0) if lined_up else 0.0))
+		if not lined_up:
+			# Still turning onto the final approach: not below the ground ahead plus 500 ft.
+			altitude_target = maxf(altitude_target, _floor_alt)
 	if phase != approach_phase:
 		if phase == "LOC":
 			a.notice.emit("On the final approach course to runway %s" % approach.runway)
@@ -641,7 +672,8 @@ func _approach_guidance(delta: float) -> Dictionary:
 	# Configure: flaps 10 lining up, 20 on the glidepath, full on short final.
 	var want_flaps := 1 if phase == "LOC" and s > -faf_d - 4000.0 else 0
 	if phase == "GS" or phase == "LAND":
-		want_flaps = 3 if s > -2500.0 else 2
+		# Full flap on short final, or sooner to get down to a glidepath it's above.
+		want_flaps = 3 if s > -2500.0 or a.global_position.y - gs_alt > 25.0 else 2
 	want_flaps = mini(want_flaps, a.flap_cl.size() - 1)
 	if a.flaps < want_flaps and kt < vfe - 3.0:
 		a.flaps += 1
@@ -682,7 +714,7 @@ func _unstabilised(x: float, gs_dev: float, kt: float) -> String:
 	var final_kt: float = approach.speeds[2]
 	if absf(x) > float(approach.width) * 0.5 + 10.0:
 		return "%d m %s of the centreline" % [roundi(absf(x)), "right" if x > 0.0 else "left"]
-	if absf(gs_dev) > 12.0:
+	if absf(gs_dev) > 15.0:
 		return "%d ft %s the glidepath" % [roundi(absf(gs_dev) * 3.28084), "above" if gs_dev > 0.0 else "below"]
 	if kt < final_kt - 6.0 or kt > final_kt + 15.0:
 		return "%d kt, wants %d" % [roundi(kt), roundi(final_kt)]

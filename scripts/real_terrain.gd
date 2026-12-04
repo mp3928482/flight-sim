@@ -694,6 +694,9 @@ func _tri(idx: PackedInt32Array, verts: PackedVector3Array, a: int, b: int, c: i
 
 
 func _on_tile_loaded(key: Vector3i) -> void:
+	# terrain_height's sampler holds the tiles it was made with: take the new one too.
+	if _probe != null and dem.tile_rect(key).grow(9000.0).has_point(_probe_center):
+		_probe = null
 	# Rebuild chunks that were made before this tile's data arrived.
 	var rect := dem.tile_rect(key)
 	for ck in _chunks:
