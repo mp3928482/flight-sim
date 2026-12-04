@@ -33,6 +33,7 @@ extends Node
 const ORBIT_RADIUS := 900.0      # m
 const ARRIVAL_DISTANCE := 2500.0 # m from the field where NAV starts circling
 const MAX_BANK_DEG := 25.0
+const TURN_IN_BANK_DEG := 30.0   # the turn back inbound, slowed down: steeper, tighter
 const MAX_VS := 3.5              # m/s (about 700 ft/min)
 const FAF_DISTANCE := 7000.0     # m from the aiming point: where the glidepath starts
 const MINIMUMS := 30.0           # m (100 ft) above the runway: autoland or hand over
@@ -265,20 +266,46 @@ func _plan_end(info: Dictionary, land: float) -> Dictionary:
 		var hr: float = world.terrain_height((gate + right * 900.0).x, (gate + right * 900.0).y)
 		var hl: float = world.terrain_height((gate - right * 900.0).x, (gate - right * 900.0).y)
 		turn = 1.0 if hr <= hl else -1.0
+	var v: Array = _ac.v_speeds
+	var speeds := [roundf(float(v[2]) * 1.6), roundf(float(v[2]) * 1.45), roundf(float(v[2]) * 1.3)]
+	# Fly the outbound leg off to the other side of the centreline, by the width of the
+	# turn back inbound, so that turn ends on the centreline instead of a turn's width
+	# past it: as far over as the ground there doesn't make the outbound leg fly higher.
+	var offset := 0.0
+	if world and world.has_method("terrain_height"):
+		var r := turn_radius(float(speeds[2]), TURN_IN_BANK_DEG)
+		var line_top := func(off: float) -> float:
+			var top := -INF
+			for k in int((faf + 2000.0) / 250.0) + 1:
+				var q: Vector2 = aim - dir * (k * 250.0) - right * turn * off
+				top = maxf(top, world.terrain_height(q.x, q.y))
+			return top
+		# (Outbound it flies at the final approach fix's height, or 300 m over the ground.)
+		var out_alt := maxf(elev + faf * tan(deg_to_rad(minf(gs, 7.0))), float(line_top.call(0.0)) + 300.0)
+		for f in [1.0, 0.75, 0.5, 0.25]:
+			var off: float = 2.0 * r * float(f)
+			if float(line_top.call(off)) + 300.0 <= out_alt + 30.0 and float(line_top.call(off + 300.0)) + 200.0 <= out_alt + 30.0:
+				offset = -turn * off
+				break
 	var n := int(roundf(land / 10.0))
 	var runway := "%02d" % (36 if n == 0 else n)
 	var names: PackedStringArray = str(info.get("runways", "")).split("/")
 	if names.size() == 2:
 		runway = names[0] if is_equal_approx(land, float(info.heading)) else names[1]
-	var v: Array = _ac.v_speeds
 	return {
-		field = info.pos, turn = turn, faf = faf, width = float(info.get("width", 25.0)),
+		field = info.pos, turn = turn, offset = offset, faf = faf, width = float(info.get("width", 25.0)),
 		icao = info.icao, name = info.name, runway = runway, heading = land,
 		water = info.get("water", false),
 		dir = dir, right = right, aim = aim, elev = elev,
 		gs_deg = minf(gs, 7.0), tan_gs = tan(deg_to_rad(minf(gs, 7.0))), too_steep = gs > 4.5,
-		speeds = [roundf(float(v[2]) * 1.6), roundf(float(v[2]) * 1.45), roundf(float(v[2]) * 1.3)],
+		speeds = speeds,
 	}
+
+
+## The radius of a turn at this airspeed and bank (with a margin for wind).
+func turn_radius(kt: float, bank_deg: float) -> float:
+	var ms := kt / 1.94384 + 3.0
+	return ms * ms / (9.81 * tan(deg_to_rad(bank_deg)))
 
 
 func toggle_autothrottle() -> void:
@@ -452,6 +479,7 @@ func fly(delta: float) -> void:
 				current = rad_to_deg(atan2(v.x, -v.y))
 	var vs_ff := 0.0   # feed-forward climb rate (glidepath)
 	var max_descent := MAX_VS
+	var bank_limit := MAX_BANK_DEG
 	if lateral == "APR":
 		var g := _approach_guidance(delta)
 		if g.is_empty():
@@ -459,11 +487,12 @@ func fly(delta: float) -> void:
 		wanted = g.track
 		vs_ff = g.vs_ff
 		max_descent = g.max_descent
+		bank_limit = g.bank
 		var v := Vector2(a.linear_velocity.x, a.linear_velocity.z)
 		if v.length() > 15.0:
 			current = rad_to_deg(atan2(v.x, -v.y))
 	var err := wrapf(wanted - current, -180.0, 180.0)
-	var bank_cmd := deg_to_rad(clampf(err * 1.5, -MAX_BANK_DEG, MAX_BANK_DEG))
+	var bank_cmd := deg_to_rad(clampf(err * 1.5, -bank_limit, bank_limit))
 	var aileron_cmd := clampf(1.6 * (bank_cmd - bank) - 0.35 * p, -0.5, 0.5)
 
 	# Vertical: altitude error -> climb rate -> pitch attitude -> elevator.
@@ -565,23 +594,30 @@ func _approach_guidance(delta: float) -> Dictionary:
 				a1 = approach.aim - approach.dir * (faf_d + 1500.0)
 			elif approach_phase != "POSN":
 				a1 = approach.aim - approach.dir * faf_d
+			var off: Vector2 = approach.right * float(approach.get("offset", 0.0)) if approach_phase == "OUTB" else Vector2.ZERO
 			var n := clampi(int(a0.distance_to(a1) / 200.0), 1, 150)
 			for k in n + 1:
 				var q := a0.lerp(a1, float(k) / n)
 				_safe_alt = maxf(_safe_alt, world.terrain_height(q.x, q.y) + 300.0)
+				if off != Vector2.ZERO:
+					q += off
+					_safe_alt = maxf(_safe_alt, world.terrain_height(q.x, q.y) + 300.0)
 			if approach_phase == "OUTB":
-				# And where the turn back inbound will go: up to 900 m to the side of the
-				# outbound end, towards the planned turn. Climb for it before getting there.
+				# And where the turn back inbound will go: from the outbound leg (off to one
+				# side) to 900 m past the centreline the other way. Climb for it before
+				# getting there.
 				var side: Vector2 = approach.right * float(approach.turn)
-				for d in [0.0, 300.0, 600.0, 900.0]:
+				var from := -absf(float(approach.get("offset", 0.0)))
+				for k in int((900.0 - from) / 300.0) + 1:
 					for e in [-300.0, 0.0, 300.0, 600.0]:
-						var q: Vector2 = a1 + side * float(d) + (approach.dir as Vector2) * float(e)
+						var q: Vector2 = a1 + side * (from + k * 300.0) + (approach.dir as Vector2) * float(e)
 						_safe_alt = maxf(_safe_alt, world.terrain_height(q.x, q.y) + 200.0)
 
 	var track := course
 	var phase := approach_phase
 	var here := Vector2(p3.x, p3.z)
 	var cur_track := rad_to_deg(atan2(v.x, -v.y)) if v.length() > 15.0 else a.heading_deg()
+	var lined_up := absf(x) < 150.0 and absf(wrapf(cur_track - course, -180.0, 180.0)) < 20.0
 	var climbing_first := a.global_position.y < _safe_alt - 60.0 and phase != "GS" and phase != "LAND" \
 		and not (phase == "LOC" and s > -faf_d)
 	if phase == "POSN":
@@ -598,8 +634,10 @@ func _approach_guidance(delta: float) -> Dictionary:
 			track = _valley_heading(here, rad_to_deg(atan2(to_field.x, -to_field.y)), delta)
 		altitude_target = maxf(faf_alt, _safe_alt)
 	if phase == "OUTB":
-		# Out along the extended centreline, then a procedure turn back in.
-		track = course + 180.0 + clampf(x / 1000.0 * 45.0, -45.0, 45.0)
+		# Out alongside the extended centreline (off to the side away from the turn, so the
+		# turn back in ends on it), then a 180° turn back in.
+		var off: float = approach.get("offset", 0.0)
+		track = course + 180.0 + clampf((x - off) / 1000.0 * 45.0, -45.0, 45.0)
 		altitude_target = maxf(faf_alt, _safe_alt)
 		if s < -faf_d - 1500.0:
 			phase = "LOC"
@@ -659,7 +697,6 @@ func _approach_guidance(delta: float) -> Dictionary:
 		# catch it, up to about 1,300 ft/min, rather than reach minimums still high.
 		var high := a.global_position.y - gs_alt
 		# (Only once established: lined up, near the centreline. Not in the turn onto it.)
-		var lined_up := absf(x) < 150.0 and absf(wrapf(cur_track - course, -180.0, 180.0)) < 20.0
 		max_descent = maxf(MAX_VS, -vs_ff + 2.0 + (clampf(high / 20.0, 0.0, 3.0) if lined_up else 0.0))
 		if not lined_up:
 			# Still turning onto the final approach: not below the ground ahead plus 500 ft.
@@ -671,6 +708,12 @@ func _approach_guidance(delta: float) -> Dictionary:
 
 	# Configure: flaps 10 lining up, 20 on the glidepath, full on short final.
 	var want_flaps := 1 if phase == "LOC" and s > -faf_d - 4000.0 else 0
+	# Slowed down, with flaps 20, for the turn back inbound: a tighter turn.
+	# (From the end of the outbound leg until lined up on the final approach.)
+	var turning_in := (phase == "OUTB" and s < -faf_d - 300.0) \
+		or (phase in ["LOC", "GS"] and s < -faf_d + 1000.0 and not lined_up)
+	if turning_in:
+		want_flaps = maxi(want_flaps, 2)
 	if phase == "GS" or phase == "LAND":
 		# Full flap on short final, or sooner to get down to a glidepath it's above.
 		want_flaps = 3 if s > -2500.0 or a.global_position.y - gs_alt > 25.0 else 2
@@ -681,6 +724,10 @@ func _approach_guidance(delta: float) -> Dictionary:
 	if autothrottle:
 		var on_gs := phase == "GS" or phase == "LAND"
 		speed_target_kt = speeds[0] if not on_gs else (speeds[2] if s > -2500.0 else speeds[1])
+		if phase == "LOC" and s < -faf_d - 500.0:
+			speed_target_kt = speeds[1]
+		if turning_in:
+			speed_target_kt = speeds[2]
 		if a.flaps == 0 and not on_gs:
 			speed_target_kt = maxf(speed_target_kt, minf(speeds[0], vfe - 5.0))
 
@@ -705,7 +752,8 @@ func _approach_guidance(delta: float) -> Dictionary:
 		var sink := maxf(-a.linear_velocity.y, 0.5)
 		if h < clampf(sink * 3.5, 4.0, 10.0):
 			_start_flare(h, sink)
-	return {track = track, vs_ff = vs_ff, max_descent = max_descent}
+	var bank := TURN_IN_BANK_DEG if turning_in and phase != "OUTB" and not climbing_first else MAX_BANK_DEG
+	return {track = track, vs_ff = vs_ff, max_descent = max_descent, bank = bank}
 
 
 ## Why the approach isn't stabilised at minimums (empty if it is): off the centreline,

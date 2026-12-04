@@ -315,9 +315,14 @@ yours,** unless you turn on the autothrottle.
     lower ground. If it's too low to set off over the terrain, it climbs in circles first:
     around a fixed point, so the circle doesn't drift towards the valley side, and the way
     it's already turning (or, if it's flying straight, towards the lower ground).
+  - It flies the outbound leg off to one side of the centreline, by the width of the turn back
+    inbound, so that turn rolls out on the centreline instead of swinging a turn's width past
+    it. It moves over only as far as the ground on that side allows without flying the leg any
+    higher: in a narrow valley, not at all. For the turn it slows to the final approach speed,
+    with flaps 20°, and banks up to 30° (25° elsewhere).
   - Before the turn back inbound it climbs high enough for the ground where that turn will go,
-    up to 900 m to the side of the outbound leg (towards the lower ground, the way it turns),
-    not only the ground under the centreline.
+    from the outbound leg to 900 m past the centreline (towards the lower ground, the way it
+    turns), not only the ground under the centreline.
   - Planned from far away, the terrain near the field may not have loaded yet, so it plans the
     approach again within 15 km. The HUD says so if that changes the glidepath.
   - It never goes below 500 ft over the ground of the next 2 km until it's on the glidepath,
@@ -389,15 +394,16 @@ point, 20% of the way down the runway. Started 6–7 km out on the centreline:
 And flown as a player would, from the air start: N for the destination, then H, H, without
 touching the autothrottle (approach mode turns it on):
 
-| Flight | Touchdown | Stopped (8 kt) |
-|---|---|---|
-| Trainer, Interlaken to Meiringen 28 | 49 kt, 120 ft/min, 4 m left, 27 m past | 185 m past |
-| Fast single, Interlaken to Meiringen 28 | 65 kt, 109 ft/min, 5 m left, 71 m past | 356 m past |
-| Trainer, Interlaken to Reichenbach 03 (4.1° glidepath) | 48 kt, 107 ft/min, 1 m left, 32 m past | 193 m past |
-| Fast single, Interlaken to Reichenbach 03 | 68 kt, 116 ft/min, 2 m right, 118 m past | 440 m past, 278 m to spare |
-| Amphibian, St. Thomas to Charlotte Amalie harbour | 51 kt, 139 ft/min, on the centreline | 421 m past |
-| Amphibian, St. Thomas to Beef Island 07 (40 km) | 53 kt, 103 ft/min, 3 m left, 17 m past | 200 m past |
-| Trainer, St. Thomas to Beef Island 07 | 49 kt, 101 ft/min, 6 m left, 17 m past | 172 m past |
+| Flight | Turn back inbound: past the centreline | Touchdown | Stopped (8 kt) |
+|---|---|---|---|
+| Trainer, Interlaken to Meiringen 28 | 360 m (was 510 m) | 49 kt, 118 ft/min, 6 m left, 52 m past | 215 m past |
+| Fast single, Interlaken to Meiringen 28 | 810 m (was 1,240 m: no room for an offset) | 64 kt, 133 ft/min, 4 m left, 80 m past | 366 m past |
+| Trainer, Interlaken to Reichenbach 03 (4.1° glidepath) | 350 m (was 500 m) | 48 kt, 141 ft/min, on the centreline, 27 m past | 192 m past |
+| Fast single, Interlaken to Reichenbach 03 | 620 m (was 960 m) | 69 kt, 99 ft/min, 2 m right, 96 m past | 434 m past, 284 m to spare |
+| Amphibian, St. Thomas to Charlotte Amalie harbour | none: rolled out on the centreline from a 420 m offset | 50 kt, 170 ft/min, 1 m left, 15 m past | 408 m past |
+| Fast single, St. Thomas to Beef Island 07 | (turned straight in) | 68 kt, 100 ft/min, 4 m left, 64 m past | 364 m past |
+| Amphibian, St. Thomas to Beef Island 07 (40 km) | (turned straight in) | 53 kt, 103 ft/min, 3 m left, 17 m past | 200 m past |
+| Trainer, St. Thomas to Beef Island 07 | (turned straight in) | 49 kt, 101 ft/min, 6 m left, 17 m past | 172 m past |
 
 Getting there took four fixes to the approach itself:
 - **Autothrottle:** without it, every approach reached 100 ft too fast or too high to land.
