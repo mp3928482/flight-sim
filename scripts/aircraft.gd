@@ -40,6 +40,9 @@ var weather_name := "Light breeze"
 @export var mean_chord := 1.5      # m
 
 @export_group("Engine")
+## "piston", "turboprop" (a turbine driving a constant-speed prop) or "jet" (turbofans).
+@export var engine_type := "piston"
+@export var engine_count := 1
 @export var max_power_kw := 120.0      # 160 hp at sea level
 @export var static_thrust := 2600.0    # N at full power, standing still
 @export var prop_efficiency := 0.8
@@ -61,6 +64,14 @@ var weather_name := "Light breeze"
 ## at this airspeed (m/s) and throttle. Slower or with more power, you need right rudder.
 @export var rigged_speed := 55.0
 @export var rigged_throttle := 0.75
+## Turbines: the gas generator (N1 / Ng, in %) follows the power lever with a lag. This
+## is its time constant in seconds near full power; from idle it is slower still.
+@export var spool_time := 0.0
+@export var idle_n1 := 60.0
+## A turboprop is flat rated: full power until the air thins to this density ratio.
+@export var flat_rated_sigma := 1.0
+## Collision box overrides for a bigger airframe: {shape node name: [size, position]}.
+@export var shapes := {}
 ## Joystick axis used as an absolute throttle lever (-1 = off, use buttons).
 @export var throttle_axis := -1
 @export var throttle_axis_device := 0
@@ -157,6 +168,8 @@ signal notice(text: String)
 ## Airspeed dial arcs (kt): white bottom (Vso), white top (Vfe), green bottom (Vs1),
 ## green top (Vno) and the red line (Vne).
 @export var v_speeds: Array = [33.0, 85.0, 44.0, 129.0, 163.0]
+## Final approach speed (kt) for the autopilot. 0: 1.3 × the clean stall speed.
+@export var vref_kt := 0.0
 
 @export_group("Spawn")
 @export var runway_spawn := Transform3D(Basis.IDENTITY, Vector3(0, 1.2, 560))
@@ -181,6 +194,11 @@ var ias := 0.0        # indicated airspeed (m/s): TAS scaled by air density
 var air_density := SEA_LEVEL_DENSITY
 var height_agl := 0.0
 var engine_rpm := 0.0
+var n1 := 0.0         # turbine gas generator / fan speed, % (0 for a piston engine)
+var itt := 0.0        # turbine temperature, °C
+var fuel_flow := 0.0  # pounds per hour, each engine
+var torque := 0.0     # ft·lb, each engine (turboprop)
+var mach := 0.0
 var thrust := 0.0
 var buffet := 0.0     # 0..1 stall buffet, used for camera shake
 var alpha := 0.0
@@ -241,6 +259,7 @@ func _ready() -> void:
 	_gust.fractal_octaves = 3
 	_gust.seed = randi()
 	engine_rpm = idle_rpm
+	n1 = idle_n1 if engine_type != "piston" else 0.0
 	_compute_rigging()
 	var locs := get_node_or_null(^"/root/Locations")
 	if locs and get_tree().get_first_node_in_group("world") != null:
@@ -281,6 +300,13 @@ func _apply_type() -> void:
 		var ws := get_node_or_null(^"WingShape") as Node3D
 		if ws:
 			ws.position.y = -0.42
+	for shape_name in shapes:
+		var cs := get_node_or_null(NodePath(shape_name)) as CollisionShape3D
+		if cs:
+			var box := BoxShape3D.new()
+			box.size = shapes[shape_name][0]
+			cs.shape = box
+			cs.position = shapes[shape_name][1]
 
 
 func _build_gear() -> void:
@@ -363,6 +389,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	gear_position = 1.0 if gear_down else 0.0
 	trim = 0.0
 	engine_rpm = lerpf(idle_rpm, static_rpm, sqrt(throttle))
+	n1 = _n1_for(throttle) if engine_type != "piston" else 0.0
 	for w in _wheels:
 		w.compression = 0.0
 	ditched = false
@@ -521,11 +548,31 @@ func _gust_at(pos: Vector3) -> Vector3:
 
 func _update_engine(delta: float) -> void:
 	var sigma := air_density / SEA_LEVEL_DENSITY
-	# Gagg-Ferrar: a normally aspirated piston engine loses power with density.
+	var forward_speed := -(global_basis.inverse() * (linear_velocity - wind_at(global_position, height_agl))).z
+	# Speed of sound from the ISA temperature (constant above 11 km).
+	var temp_k := maxf(288.15 - 0.0065 * maxf(global_position.y, 0.0), 216.65)
+	mach = maxf(forward_speed, 0.0) / sqrt(1.4 * 287.05 * temp_k)
+	var lever := throttle
+	if engine_type != "piston":
+		# The gas generator spools towards what the lever asks for: slowly from idle
+		# (a jet takes 5-8 s to reach take-off thrust), quicker near the top.
+		var target := _n1_for(throttle)
+		var up := clampf((n1 - idle_n1) / (100.0 - idle_n1), 0.0, 1.0)
+		var tau := spool_time * (lerpf(1.8, 0.7, up) if target > n1 else 0.8)
+		n1 = move_toward(n1, target, absf(target - n1) * (1.0 - exp(-delta / maxf(tau, 0.05))) + 0.0)
+		lever = clampf((n1 - idle_n1) / (100.0 - idle_n1), 0.0, 1.0)
+	if engine_type == "jet":
+		_update_jet(sigma, forward_speed, lever)
+		return
 	var power_frac := (0.05 + 0.95 * throttle) * (sigma - (1.0 - sigma) / 7.55)
+	if engine_type == "turboprop":
+		# Flat rated: the turbine could make more than the gearbox takes, so full power
+		# holds until the air is thin enough, then falls with density.
+		power_frac = (0.04 + 0.96 * pow(lever, 1.25)) * minf(1.0, sigma / flat_rated_sigma)
+		itt = lerpf(520.0, 735.0, pow(lever, 1.2)) + (1.0 - minf(1.0, sigma / flat_rated_sigma)) * 40.0
+		fuel_flow = lerpf(110.0, 410.0, power_frac / maxf(minf(1.0, sigma / flat_rated_sigma), 0.3))
 	_engine_power = max_power_kw * 1000.0 * power_frac
 
-	var forward_speed := -(global_basis.inverse() * (linear_velocity - wind_at(global_position, height_agl))).z
 	# Fixed-pitch prop: rpm rises with power and with airspeed (the prop "unloads").
 	var target_rpm := lerpf(idle_rpm, static_rpm, sqrt(throttle)) + maxf(forward_speed, 0.0) * 6.0
 	target_rpm = minf(target_rpm, redline_rpm + 300.0)
@@ -541,7 +588,27 @@ func _update_engine(delta: float) -> void:
 	var t_static := static_thrust * power_frac
 	var t_power := prop_efficiency * _engine_power / maxf(forward_speed, 1.0)
 	thrust = pow(pow(t_static, -3.0) + pow(t_power, -3.0), -1.0 / 3.0) if t_static > 0.0 else 0.0
+	if engine_type == "turboprop":
+		torque = _engine_power / engine_count / maxf(engine_rpm * TAU / 60.0, 50.0) * 0.7376  # N·m → ft·lb
 	apply_central_force(-global_basis.z * thrust)
+
+
+## Turbofans: thrust grows steeply with fan speed, falls off with altitude and a little
+## with airspeed (ram drag), and the engine burns fuel in proportion.
+func _update_jet(sigma: float, _forward_speed: float, lever: float) -> void:
+	var frac := 0.035 + 0.965 * pow(lever, 1.6)
+	var lapse := pow(sigma, 0.8) * (1.0 - 0.5 * mach + 0.25 * mach * mach)
+	thrust = static_thrust * frac * lapse
+	_engine_power = 0.0
+	engine_rpm = n1 * 10.0
+	itt = lerpf(480.0, 790.0, pow(lever, 1.3))
+	fuel_flow = lerpf(140.0, 760.0, frac) * maxf(lapse, 0.35)
+	apply_central_force(-global_basis.z * thrust)
+
+
+## Where the gas generator settles for a power lever position.
+func _n1_for(lever: float) -> float:
+	return lerpf(idle_n1, 100.0, lever)
 
 
 ## Works out the fixed counter-moments that cancel engine torque and P-factor at
@@ -632,6 +699,9 @@ func _apply_aerodynamics() -> void:
 	var stall_drag := 1.2 * maxf(0.0, pow(sin(alpha), 2) - pow(sin(stall), 2))
 	var cd := cd_0 + induced_k * ge * cl * cl + _flap_value(flap_cd) + stall_drag + 0.3 * beta * beta \
 		+ gear_drag * gear_position
+	# Compressibility: drag rises steeply past the drag-divergence Mach number.
+	if mach > 0.68:
+		cd += 12.0 * pow(mach - 0.68, 2.0)
 	var cy := cy_beta * beta
 
 	var force := lift_dir * cl * qS - vel_dir * cd * qS + right * cy * qS

@@ -203,6 +203,8 @@ func _update_aircraft_info() -> void:
 		"trainer": "High wing, fixed gear, 160 hp.\nCruise about 110 kt, stalls at 44 kt.\nForgiving and slow: the one to learn on.",
 		"fast": "Low wing, retractable gear, 300 hp,\nconstant-speed prop.\nCruise about 165 kt, 180 kt flat out.\nRaise the gear with I (or the left stick click).",
 		"seaplane": "The trainer on amphibious floats, 180 hp.\nLands on water or runways: wheels up (I)\nfor water, down for a runway.\nCruise about 100 kt.",
+		"twin": "Twin turboprop, 2 × 750 shp, T-tail.\nCruise about 250 kt; approach at 110 kt.\nRound gauges with the engine column,\npower, prop and condition levers.",
+		"jet": "Light jet, two turbofans, glass cockpit.\nCruise about 400 kt up high; the engines\ntake a few seconds to spool up.\nNeeds a long runway: approach at 120 kt.",
 	}.get(t, Fleet.TYPES[t].name)
 
 

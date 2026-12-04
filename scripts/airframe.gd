@@ -11,7 +11,7 @@ extends Node3D
 ## here and reopen the scene to see the result.
 ## Axes: -Z = nose, +Y = up, +X = right wing. The origin is the centre of gravity.
 
-enum { BODY, SKIN, ACCENT, GLASS, DARK, INTERIOR, METAL, PROP, TIP, PANEL, ACCENT_RED }
+enum { BODY, SKIN, ACCENT, GLASS, DARK, INTERIOR, METAL, PROP, TIP, PANEL, ACCENT_RED, LEVER_BLUE, IVORY }
 
 const FUS_SEGMENTS := 48
 const FUS_SQUARENESS := 2.6   # superellipse exponent: 2 = ellipse, higher = boxier
@@ -39,9 +39,68 @@ const FUSELAGE_LONG_NOSE := [
 	[-2.15, 0.31, -0.60, 0.56],
 	[-1.80, 0.34, -0.61, 0.57],
 ]
+## The twin turboprop: a pointed nose, the same cockpit, a long cabin with five windows
+## a side and an upswept tail cone under a T-tail.
+const FUSELAGE_TWIN := [
+	[-4.30, -0.04, -0.28, 0.08],
+	[-4.05, 0.08, -0.46, 0.30],
+	[-3.55, 0.20, -0.57, 0.46],
+	[-2.90, 0.28, -0.62, 0.55],
+	[-2.30, 0.33, -0.63, 0.59],
+	[-1.80, 0.40, -0.63, 0.60],
+	[-1.40, 0.66, -0.63, 0.61],
+	[-1.00, 0.83, -0.63, 0.62],
+	[-0.20, 0.87, -0.63, 0.63],
+	[1.00, 0.87, -0.63, 0.63],
+	[3.00, 0.86, -0.60, 0.62],
+	[4.40, 0.81, -0.48, 0.56],
+	[5.60, 0.73, -0.25, 0.43],
+	[6.80, 0.67, 0.00, 0.29],
+	[8.00, 0.63, 0.22, 0.17],
+	[9.10, 0.60, 0.36, 0.05],
+]
+## The light jet: a long sharp nose, the cockpit, a cabin with oval windows, and a
+## tail cone carrying the two engines.
+const FUSELAGE_JET := [
+	[-4.70, -0.12, -0.18, 0.03],
+	[-4.45, -0.03, -0.33, 0.19],
+	[-3.95, 0.09, -0.48, 0.36],
+	[-3.20, 0.24, -0.59, 0.50],
+	[-2.45, 0.33, -0.63, 0.58],
+	[-1.80, 0.40, -0.63, 0.60],
+	[-1.40, 0.66, -0.63, 0.61],
+	[-1.00, 0.81, -0.63, 0.62],
+	[-0.20, 0.85, -0.63, 0.63],
+	[2.20, 0.85, -0.60, 0.63],
+	[3.60, 0.81, -0.48, 0.57],
+	[4.80, 0.75, -0.30, 0.47],
+	[6.00, 0.69, -0.08, 0.35],
+	[7.20, 0.63, 0.12, 0.22],
+	[8.15, 0.58, 0.28, 0.06],
+]
+## Side windows: [centre z, centre y, half length, half height, corner radius]. The
+## skin shader cuts these, and _window() puts glass behind them.
+const WINDOWS := [[-0.58, 0.5, 0.35, 0.19, 0.07], [0.24, 0.5, 0.35, 0.19, 0.07], [1.12, 0.5, 0.32, 0.13, 0.08]]
+const WINDOWS_TWIN := [[-0.72, 0.5, 0.3, 0.17, 0.07], [0.55, 0.45, 0.19, 0.17, 0.1], [1.35, 0.45, 0.19, 0.17, 0.1],
+	[2.15, 0.45, 0.19, 0.17, 0.1], [2.95, 0.45, 0.19, 0.17, 0.1], [3.75, 0.45, 0.19, 0.17, 0.1]]
+const WINDOWS_JET := [[-0.75, 0.5, 0.28, 0.15, 0.08], [0.4, 0.42, 0.16, 0.2, 0.15], [1.2, 0.42, 0.16, 0.2, 0.15],
+	[2.0, 0.42, 0.16, 0.2, 0.15], [2.8, 0.42, 0.16, 0.2, 0.15]]
+## Wing and tail of the bigger types (the singles use the built-in shapes):
+##   wing: root and tip chord, half span, leading-edge sweep and dihedral (°), the root's
+##     trailing edge (z) and height
+##   tail: a T-tail: the fin from base to top height, its root and tip chord, leading
+##     edge at the base (z) and sweep; the stabiliser on top, its half span, chords,
+##     leading edge at the root and sweep
+const WING_TWIN := {root = 2.2, tip = 1.0, half = 8.3, sweep = 2.0, dihedral = 6.0, te = 1.5, y = -0.42}
+const WING_JET := {root = 2.5, tip = 1.0, half = 6.9, sweep = 14.0, dihedral = 4.0, te = 2.2, y = -0.40}
+const TAIL_TWIN := {fin_base = 0.5, fin_top = 2.95, fin_root = 2.6, fin_tip = 1.5, fin_le = 6.5, fin_sweep = 33.0,
+	stab_half = 2.9, stab_root = 1.6, stab_tip = 0.9, stab_le = 7.95, stab_sweep = 10.0}
+const TAIL_JET := {fin_base = 0.5, fin_top = 2.45, fin_root = 2.4, fin_tip = 1.35, fin_le = 5.7, fin_sweep = 40.0,
+	stab_half = 2.6, stab_root = 1.45, stab_tip = 0.8, stab_le = 7.25, stab_sweep = 22.0}
 const HINGE := 0.76   # hinge line of flaps and ailerons, as a fraction of chord
 
 # Type settings (see Fleet). Defaults are the trainer.
+var layout := "single"   # "single", "twin" (turboprop) or "jet"
 var low_wing := false
 var prop_blades := 2
 var long_nose := false
@@ -49,6 +108,13 @@ var floats := false
 var paint := Color(0.94, 0.94, 0.92)
 var accent := Color(0.1, 0.2, 0.45)
 var _stations: Array = FUSELAGE
+var _windows: Array = WINDOWS
+var _shield := Vector3(-1.78, -1.02, 0.34)   # windshield: from z, to z, above y
+var _cabin_end := 1.7
+var _wing := {}
+var _tail := {}
+var _props: Array[Node3D] = []
+var _power_levers: Array[Node3D] = []
 var _wing_y := 0.88
 var _wing_te_z := 1.18
 var _half_span := 5.45
@@ -89,6 +155,16 @@ func _ready() -> void:
 		_wing_y = -0.42
 		_wing_te_z = 1.3
 		_half_span = 5.1
+	if layout == "twin" or layout == "jet":
+		var twin := layout == "twin"
+		_stations = FUSELAGE_TWIN if twin else FUSELAGE_JET
+		_windows = WINDOWS_TWIN if twin else WINDOWS_JET
+		_cabin_end = 4.2 if twin else 3.4
+		_wing = WING_TWIN if twin else WING_JET
+		_tail = TAIL_TWIN if twin else TAIL_JET
+		_wing_y = _wing.y
+		_wing_te_z = _wing.te
+		_half_span = _wing.half
 	_make_materials()
 	_build_fuselage()
 	_build_wing()
@@ -97,7 +173,13 @@ func _ready() -> void:
 		_build_struts()
 	if floats:
 		_build_floats()
-	_build_propeller()
+	if layout == "twin":
+		_build_nacelles()
+	elif layout == "jet":
+		_build_jet_engines()
+	else:
+		_props.append(_build_propeller(Vector3(0, -0.13, _stations[0][0] - 0.03), 1.0))
+	propeller = _props[0] if not _props.is_empty() else null
 	_build_lights()
 	_build_cockpit()
 
@@ -118,6 +200,8 @@ func update_visuals(elevator: float, aileron: float, rudder: float, flap: float,
 		y.rotation.z = -yoke_roll * deg_to_rad(40.0)
 	if _throttle_knob:
 		_throttle_knob.position.z = (1.0 - throttle) * 0.05  # pulled out = idle
+	for lv in _power_levers:
+		lv.rotation.x = deg_to_rad(lerpf(22.0, -24.0, throttle))  # forward = more power
 	var ac := get_parent()
 	if ac and not Engine.is_editor_hint():
 		# Rudder pedals: push the left one, the right comes back. Toe brakes tip them.
@@ -145,11 +229,13 @@ func update_visuals(elevator: float, aileron: float, rudder: float, flap: float,
 		for vp in _viewports:
 			vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if inside else SubViewport.UPDATE_DISABLED
 	# The real prop turns 600-2700 rpm. Show a slow visual spin plus a blurred disc.
-	propeller.rotate_z(-lerpf(4.0, 7.0, throttle) * TAU * delta)
-	# The engine is always running, so the blades are drawn as a translucent blur.
-	_disc_mat.albedo_color.a = lerpf(0.06, 0.28, throttle)
-	_mats[PROP].albedo_color.a = lerpf(0.5, 0.2, throttle)
-	_mats[TIP].albedo_color.a = lerpf(0.5, 0.2, throttle)
+	for pr in _props:
+		pr.rotate_z(-lerpf(4.0, 7.0, throttle) * TAU * delta)
+	if _disc_mat:
+		# The engine is always running, so the blades are drawn as a translucent blur.
+		_disc_mat.albedo_color.a = lerpf(0.06, 0.28, throttle)
+		_mats[PROP].albedo_color.a = lerpf(0.5, 0.2, throttle)
+		_mats[TIP].albedo_color.a = lerpf(0.5, 0.2, throttle)
 	var flash := fposmod(_time, 1.2) < 0.12
 	_beacon_mat.emission_energy_multiplier = 6.0 if flash else 0.0
 
@@ -241,17 +327,24 @@ func _make_materials() -> void:
 	skin.shader = skin_shader
 	skin.set_shader_parameter("paint", paint)
 	skin.set_shader_parameter("accent", accent)
+	_set_window_params(skin)
+	if layout != "single":
+		skin.set_shader_parameter("stripe_from", float(_stations[0][0]) + 0.6)
+		skin.set_shader_parameter("stripe_rise", 0.06)
 	_mats[SKIN] = skin
 	var lining := ShaderMaterial.new()
 	lining.shader = skin_shader
 	lining.set_shader_parameter("interior", true)
 	lining.set_shader_parameter("paint", Color(0.46, 0.42, 0.36))  # tan cabin lining
 	lining.set_shader_parameter("roughness", 0.9)
+	_set_window_params(lining)
 	_mats[PANEL] = _mat(Color(0.16, 0.16, 0.17), 0.7)  # textured charcoal, like the real thing
 	_mats[PANEL].albedo_texture = Scenery.noise_texture(0.5, 2, false, 91)
 	_mats[PANEL].uv1_triplanar = true
 	_mats[PANEL].uv1_scale = Vector3.ONE * 6.0
 	_mats[ACCENT_RED] = _mat(Color(0.75, 0.08, 0.06), 0.5)
+	_mats[LEVER_BLUE] = _mat(Color(0.12, 0.25, 0.6), 0.45)
+	_mats[IVORY] = _mat(Color(0.86, 0.84, 0.78), 0.5)
 	_mats[INTERIOR] = lining
 	var glass := _mat(Color(0.1, 0.14, 0.18, 0.3), 0.04)
 	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -259,6 +352,22 @@ func _make_materials() -> void:
 	glass.metallic = 0.3
 	glass.metallic_specular = 0.9
 	_mats[GLASS] = glass
+
+
+## Tells the skin shader where this type's windows are (see _window()).
+func _set_window_params(m: ShaderMaterial) -> void:
+	var wins := PackedVector4Array()
+	var radii := PackedFloat32Array()
+	for w in _windows:
+		wins.append(Vector4(w[0], w[1], w[2], w[3]))
+		radii.append(w[4])
+	while wins.size() < 12:
+		wins.append(Vector4(0, -9, 0, 0))
+		radii.append(0.0)
+	m.set_shader_parameter("shield", _shield)
+	m.set_shader_parameter("window_count", _windows.size())
+	m.set_shader_parameter("windows", wins)
+	m.set_shader_parameter("window_r", radii)
 
 
 func _mat(c: Color, rough: float) -> StandardMaterial3D:
@@ -323,14 +432,15 @@ func _spow(v: float) -> float:
 ## Window shapes. Must match is_window() in shaders/fuselage.gdshader, which cuts
 ## the holes. `margin` grows the shapes so the glass panes overlap the hole edges.
 func _window(p: Vector3, n: Vector3, margin := 0.0) -> bool:
-	if p.z > -1.78 - margin and p.z < -1.02 + margin and p.y > 0.34 - margin:
+	if p.z > _shield.x - margin and p.z < _shield.y + margin and p.y > _shield.z - margin:
 		return true
 	if absf(n.x) < 0.3:
 		return false
 	var zy := Vector2(p.z, p.y)
-	return _rounded_box(zy, Vector2(-0.58, 0.5), Vector2(0.35, 0.19), 0.07) < margin \
-		or _rounded_box(zy, Vector2(0.24, 0.5), Vector2(0.35, 0.19), 0.07) < margin \
-		or _rounded_box(zy, Vector2(1.12, 0.5), Vector2(0.32, 0.13), 0.08) < margin
+	for w in _windows:
+		if _rounded_box(zy, Vector2(w[0], w[1]), Vector2(w[2], w[3]), w[4]) < margin:
+			return true
+	return false
 
 
 func _window_near(p: Vector3, n: Vector3) -> bool:
@@ -343,13 +453,21 @@ func _rounded_box(p: Vector2, center: Vector2, half_size: Vector2, r: float) -> 
 
 
 func _in_cabin(p: Vector3) -> bool:
-	return p.z > -1.95 and p.z < 1.7  # cabin, back to the firewall
+	return p.z > -1.95 and p.z < _cabin_end  # cabin, back to the firewall
 
 
 # ---------------------------------------------------------------- wing and tail
 
 func _wing_frame(x: float) -> Dictionary:
 	var ax := absf(x)
+	if not _wing.is_empty():
+		var u := clampf((ax - 0.6) / (_wing.half - 0.6), 0.0, 1.0)
+		var c: float = lerpf(_wing.root, _wing.tip, u)
+		var i := deg_to_rad(1.0)
+		var wy: float = _wing.y + maxf(ax - 0.6, 0.0) * tan(deg_to_rad(_wing.dihedral))
+		var wz: float = _wing.te - _wing.root + maxf(ax - 0.6, 0.0) * tan(deg_to_rad(_wing.sweep))
+		return {le = Vector3(x, wy + 0.5 * c * sin(i), wz), chord = c,
+			cdir = Vector3(0, -sin(i), cos(i)), tdir = Vector3(0, cos(i), sin(i))}
 	var chord := 1.63 if ax <= 2.6 else lerpf(1.63, 1.13, (ax - 2.6) / 2.9)
 	var dihedral := 1.7
 	if low_wing:
@@ -364,12 +482,22 @@ func _wing_frame(x: float) -> Dictionary:
 
 
 func _stab_frame(x: float) -> Dictionary:
+	if not _tail.is_empty():
+		var u: float = absf(x) / _tail.stab_half
+		var c: float = lerpf(_tail.stab_root, _tail.stab_tip, u)
+		return {le = Vector3(x, _tail.fin_top + 0.02, _tail.stab_le + absf(x) * tan(deg_to_rad(_tail.stab_sweep))),
+			chord = c, cdir = Vector3(0, 0, 1), tdir = Vector3(0, 1, 0)}
 	var chord := lerpf(1.25, 0.9, absf(x) / 1.7)
 	return {le = Vector3(x, 0.42, 4.8 - chord), chord = chord,
 		cdir = Vector3(0, 0, 1), tdir = Vector3(0, 1, 0)}
 
 
 func _fin_frame(y: float) -> Dictionary:
+	if not _tail.is_empty():
+		var v := clampf((y - _tail.fin_base) / (_tail.fin_top - _tail.fin_base), 0.0, 1.0)
+		var c: float = lerpf(_tail.fin_root, _tail.fin_tip, v)
+		return {le = Vector3(0, y, _tail.fin_le + (y - _tail.fin_base) * tan(deg_to_rad(_tail.fin_sweep))),
+			chord = c, cdir = Vector3(0, 0, 1), tdir = Vector3(1, 0, 0)}
 	var u := clampf((y - 0.45) / 1.4, 0.0, 1.0)
 	var chord := lerpf(1.6, 0.85, u)
 	return {le = Vector3(0, y, lerpf(4.8, 4.95, u) - chord), chord = chord,
@@ -381,6 +509,8 @@ func _build_wing() -> void:
 	var wf := _wing_frame
 	const CAMBER := 0.02   # NACA 2412
 	var THICK := 0.14 if low_wing else 0.12
+	if layout == "jet":
+		THICK = 0.12
 	var k := _half_span / 5.45  # stations below are for the trainer's span
 	_loft(tools, _lifting_rings(wf, -0.6, 0.6, 0.0, 1.0, CAMBER, THICK), BODY, BODY)
 	for sgn in [-1.0, 1.0]:
@@ -396,6 +526,23 @@ func _build_wing() -> void:
 
 func _build_tail() -> void:
 	var tools := {}
+	if not _tail.is_empty():
+		# A T-tail: the fin, its rudder, and the stabiliser and elevators on top.
+		var h: float = _tail.stab_half
+		var top: float = _tail.fin_top
+		var base: float = _tail.fin_base
+		_loft(tools, _lifting_rings(_fin_frame, base - 0.1, top + 0.06, 0.0, 0.64, 0.0, 0.11), -1, BODY)
+		_add_surface("rudder", _fin_frame, base + 0.25, top - 0.08, 0.65, 0.0, 0.11, [], ACCENT)
+		_loft(tools, _lifting_rings(_stab_frame, -h, h, 0.0, 0.64, 0.0, 0.1, [0.0]), BODY, BODY)
+		_add_surface("elevator_l", _stab_frame, -h + 0.03, -0.12, 0.65, 0.0, 0.1)
+		_add_surface("elevator_r", _stab_frame, 0.12, h - 0.03, 0.65, 0.0, 0.1)
+		# A bullet fairing where they meet.
+		var tf := _fin_frame(top)
+		var bullet := _cyl(self, 0.1, 0.9, tf.le + Vector3(0, 0.03, 0.4), BODY)
+		bullet.rotation_degrees.x = 90.0
+		bullet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		_commit(tools, self, "Tail")
+		return
 	_loft(tools, _lifting_rings(_stab_frame, -1.7, 1.7, 0.0, 0.59, 0.0, 0.1, [0.0]), BODY, BODY)
 	_add_surface("elevator_l", _stab_frame, -1.68, -0.08, 0.6, 0.0, 0.1)
 	_add_surface("elevator_r", _stab_frame, 0.08, 1.68, 0.6, 0.0, 0.1)
@@ -542,11 +689,13 @@ func _build_floats() -> void:
 	_commit(tools, self, "Floats")
 
 
-func _build_propeller() -> void:
-	propeller = Node3D.new()
-	propeller.name = "Propeller"
-	propeller.position = Vector3(0, -0.13, _stations[0][0] - 0.03)
-	add_child(propeller)
+## A propeller at `pos`, scaled by `size` from the trainer's 1.9 m one.
+func _build_propeller(pos: Vector3, size: float) -> Node3D:
+	var prop := Node3D.new()
+	prop.name = "Propeller"
+	prop.position = pos
+	prop.scale = Vector3.ONE * size
+	add_child(prop)
 	var tools := {}
 
 	# Spinner: a lathed ogive.
@@ -568,23 +717,118 @@ func _build_propeller() -> void:
 	for d in dirs:
 		_loft(tools, _blade_rings(d, 0.12, 0.86), -1, -1, Vector3.ZERO, Callable(), PROP)
 		_loft(tools, _blade_rings(d, 0.86, 0.95), -1, TIP, Vector3.ZERO, Callable(), TIP)
-	_commit(tools, propeller, "Blades")
+	_commit(tools, prop, "Blades")
 
 	var disc := CylinderMesh.new()
 	disc.top_radius = 0.95
 	disc.bottom_radius = 0.95
 	disc.height = 0.004
 	disc.radial_segments = 48
-	_disc_mat = _mat(Color(0.1, 0.1, 0.1, 0.2), 0.6)
-	_disc_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_disc_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	if _disc_mat == null:
+		_disc_mat = _mat(Color(0.1, 0.1, 0.1, 0.2), 0.6)
+		_disc_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_disc_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	disc.material = _disc_mat
 	var dmi := MeshInstance3D.new()
 	dmi.name = "Disc"
 	dmi.mesh = disc
 	dmi.rotation_degrees.x = 90.0
 	dmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	propeller.add_child(dmi)
+	prop.add_child(dmi)
+	return prop
+
+
+## The turboprop's engine nacelles on the wings: a long cowling with the oil-cooler
+## and intake scoop under the spinner, two exhaust stacks a side, the main gear bay
+## underneath, and a four-blade propeller in front.
+func _build_nacelles() -> void:
+	# [z, radius above the centre line, below it (deeper over the gear bay), half width]
+	var st := [[-2.22, 0.2, 0.2, 0.2], [-2.05, 0.3, 0.32, 0.29], [-1.6, 0.38, 0.45, 0.36],
+		[-1.0, 0.42, 0.55, 0.4], [0.0, 0.42, 0.56, 0.4], [1.0, 0.36, 0.5, 0.35],
+		[1.7, 0.27, 0.36, 0.27], [2.25, 0.1, 0.12, 0.1]]
+	var tools := {}
+	for sgn in [-1.0, 1.0]:
+		var x0: float = 2.5 * sgn
+		var cy := -0.12
+		var rings := []
+		for k in 36:
+			var z := lerpf(st[0][0], st[-1][0], k / 35.0)
+			var i := 0
+			while i < st.size() - 2 and z > st[i + 1][0]:
+				i += 1
+			var u := clampf((z - st[i][0]) / (st[i + 1][0] - st[i][0]), 0.0, 1.0)
+			u = u * u * (3.0 - 2.0 * u)
+			var top := lerpf(st[i][1], st[i + 1][1], u)
+			var bot := lerpf(st[i][2], st[i + 1][2], u)
+			var hw := lerpf(st[i][3], st[i + 1][3], u)
+			var ring := PackedVector3Array()
+			for j in 24:
+				var t := TAU * j / 24.0
+				var sy := sin(t)
+				ring.append(Vector3(x0 + hw * _spow(cos(t)), cy + (top if sy > 0.0 else bot) * _spow(sy), z))
+			rings.append(ring)
+		_loft(tools, rings, BODY, DARK)
+		# Intake scoop under the spinner, and the exhaust stacks either side.
+		var scoop := _cyl(self, 0.11, 0.35, Vector3(x0, cy - 0.3, -1.95), DARK)
+		scoop.rotation_degrees.x = 90.0
+		for side in [-1.0, 1.0]:
+			_tube(self, [Vector3(x0 + side * 0.33, cy + 0.02, -1.55), Vector3(x0 + side * 0.44, cy + 0.04, -1.25),
+				Vector3(x0 + side * 0.47, cy + 0.05, -1.05)], 0.075, METAL, 12)
+			var mouth := _cyl(self, 0.065, 0.02, Vector3(x0 + side * 0.47, cy + 0.05, -1.04), DARK)
+			mouth.rotation_degrees.x = 90.0
+		_props.append(_build_propeller(Vector3(x0, cy, -2.27), 1.18))
+	_commit(tools, self, "Nacelles")
+
+
+## The jet's two turbofans, on pylons either side of the tail cone: an intake with a
+## polished lip, the fan and its spinner inside, and the exhaust cone at the back.
+func _build_jet_engines() -> void:
+	var st := [[4.25, 0.33], [4.32, 0.37], [4.8, 0.395], [5.6, 0.37], [6.2, 0.3], [6.45, 0.25]]
+	var tools := {}
+	for sgn in [-1.0, 1.0]:
+		var x0: float = 1.14 * sgn
+		var y0 := 0.62
+		var rings := []
+		for k in 30:
+			var z := lerpf(st[0][0], st[-1][0], k / 29.0)
+			var i := 0
+			while i < st.size() - 2 and z > st[i + 1][0]:
+				i += 1
+			var u := clampf((z - st[i][0]) / (st[i + 1][0] - st[i][0]), 0.0, 1.0)
+			var r := lerpf(st[i][1], st[i + 1][1], u * u * (3.0 - 2.0 * u))
+			var ring := PackedVector3Array()
+			for j in 28:
+				var t := TAU * j / 28.0
+				ring.append(Vector3(x0 + r * cos(t), y0 + r * sin(t), z))
+			rings.append(ring)
+		_loft(tools, rings, DARK, DARK, Vector3.ZERO, func(p: Vector3) -> int:
+			return METAL if p.z < 4.36 else BODY)
+		# Fan face and spinner, a little way inside the intake.
+		var fan := _cyl(self, 0.31, 0.02, Vector3(x0, y0, 4.33), DARK)
+		fan.rotation_degrees.x = 90.0
+		var spin := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.09
+		sm.height = 0.18
+		sm.material = _mats[METAL]
+		spin.mesh = sm
+		spin.scale = Vector3(1, 1, 1.5)
+		spin.position = Vector3(x0, y0, 4.3)
+		add_child(spin)
+		# Exhaust cone.
+		var cone := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.17
+		cm.bottom_radius = 0.03
+		cm.height = 0.35
+		cm.material = _mats[METAL]
+		cone.mesh = cm
+		cone.rotation_degrees.x = 90.0
+		cone.position = Vector3(x0, y0, 6.55)
+		add_child(cone)
+		# Pylon to the fuselage.
+		_streamlined(Vector3(x0 - sgn * 0.3, y0, 5.35), Vector3(sgn * 0.3, y0 - 0.02, 5.35), 0.07, 1.15, BODY, self)
+	_commit(tools, self, "Engines")
 
 
 func _blade_rings(d: Vector3, r0: float, r1: float) -> Array:
@@ -612,9 +856,11 @@ func _build_lights() -> void:
 		var f := _wing_frame((_half_span + 0.01) * sgn)
 		var pos: Vector3 = f.le + f.cdir * f.chord * 0.12 + Vector3(0.02 * sgn, 0, 0)
 		_light(pos, Color(1, 0.1, 0.05) if sgn < 0.0 else Color(0.1, 1, 0.2))
-	_light(Vector3(0, 0.41, 4.74), Color(1, 1, 1))
-	var top := _fin_frame(1.86)
-	_beacon_mat = _light(top.le + top.cdir * top.chord * 0.45 + Vector3(0, 0.04, 0), Color(1, 0.1, 0.05))
+	var tail_end: Array = _stations[-1]
+	_light(Vector3(0, (tail_end[1] + tail_end[2]) * 0.5, tail_end[0] + 0.02), Color(1, 1, 1))
+	var top := _fin_frame(1.86 if _tail.is_empty() else float(_tail.fin_top))
+	_beacon_mat = _light(top.le + top.cdir * top.chord * 0.45 + Vector3(0, 0.04 if _tail.is_empty() else 0.17, 0),
+		Color(1, 0.1, 0.05))
 
 
 func _light(pos: Vector3, color: Color) -> StandardMaterial3D:
@@ -653,12 +899,33 @@ func _build_cockpit() -> void:
 
 	# Instruments, each drawn live into its own texture. The six-pack sits in front of
 	# the pilot (left seat), the radio stack in the middle.
-	_gauge(panel, "sixpack", Vector2i(1200, 500), 0.44, Vector3(-0.22, 0.095, 0.006))
-	_gauge(panel, "engine", Vector2i(1200, 230), 0.40, Vector3(-0.22, -0.045, 0.006))
-	_gauge(panel, "tach", Vector2i(256, 256), 0.08, Vector3(0.055, 0.14, 0.006))
-	_gauge(panel, "clock", Vector2i(256, 256), 0.065, Vector3(0.055, 0.05, 0.006))
-	_gauge(panel, "radio", Vector2i(600, 800), 0.20, Vector3(0.215, 0.03, 0.006))
-	_gauge(panel, "annun", Vector2i(400, 480), 0.11, Vector3(0.40, 0.085, 0.006))
+	match layout:
+		"twin":
+			# Round gauges, with the engine instruments in a column of pairs (left and
+			# right engine) between the six-pack and the radios, as in a classic twin.
+			_gauge(panel, "sixpack", Vector2i(1200, 500), 0.44, Vector3(-0.22, 0.095, 0.006))
+			_gauge(panel, "engine", Vector2i(1200, 230), 0.40, Vector3(-0.22, -0.045, 0.006))
+			_gauge(panel, "turbo", Vector2i(400, 1000), 0.11, Vector3(0.057, 0.075, 0.006))
+			_gauge(panel, "clock", Vector2i(256, 256), 0.065, Vector3(0.40, -0.04, 0.006))
+			_gauge(panel, "radio", Vector2i(600, 800), 0.20, Vector3(0.215, 0.03, 0.006))
+			_gauge(panel, "annun", Vector2i(400, 480), 0.11, Vector3(0.40, 0.085, 0.006))
+		"jet":
+			# Glass: a primary flight display in front of the pilot, the multi-function
+			# display (engines and map) in the middle, a standby instrument, the radios.
+			_gauge(panel, "pfd", Vector2i(1024, 800), 0.28, Vector3(-0.255, 0.075, 0.006))
+			_gauge(panel, "mfd", Vector2i(1024, 800), 0.26, Vector3(0.035, 0.075, 0.006))
+			_gauge(panel, "standby", Vector2i(256, 256), 0.07, Vector3(-0.47, 0.11, 0.006))
+			_gauge(panel, "radio", Vector2i(600, 800), 0.18, Vector3(0.27, 0.03, 0.006))
+			_gauge(panel, "annun", Vector2i(400, 480), 0.10, Vector3(0.45, 0.085, 0.006))
+			_display_bezel(panel, Vector3(-0.255, 0.075, 0.006), 0.28, 0.28 * 800.0 / 1024.0)
+			_display_bezel(panel, Vector3(0.035, 0.075, 0.006), 0.26, 0.26 * 800.0 / 1024.0)
+		_:
+			_gauge(panel, "sixpack", Vector2i(1200, 500), 0.44, Vector3(-0.22, 0.095, 0.006))
+			_gauge(panel, "engine", Vector2i(1200, 230), 0.40, Vector3(-0.22, -0.045, 0.006))
+			_gauge(panel, "tach", Vector2i(256, 256), 0.08, Vector3(0.055, 0.14, 0.006))
+			_gauge(panel, "clock", Vector2i(256, 256), 0.065, Vector3(0.055, 0.05, 0.006))
+			_gauge(panel, "radio", Vector2i(600, 800), 0.20, Vector3(0.215, 0.03, 0.006))
+			_gauge(panel, "annun", Vector2i(400, 480), 0.11, Vector3(0.40, 0.085, 0.006))
 
 	_build_gauge_hardware(panel)
 	_build_switches(panel)
@@ -809,6 +1076,33 @@ func _gauge(panel: Node3D, kind: String, px: Vector2i, width: float, pos: Vector
 	panel.add_child(qi)
 
 
+## The frame round a glass display: a black bezel with a row of soft keys under the
+## screen and a knob at each lower corner.
+func _display_bezel(panel: Node3D, c: Vector3, w: float, h: float) -> void:
+	var t := 0.014
+	_box(panel, Vector3(w + 2 * t, t, 0.012), c + Vector3(0, h / 2 + t / 2, 0.0), DARK)
+	_box(panel, Vector3(w + 2 * t, 0.034, 0.012), c + Vector3(0, -h / 2 - 0.017, 0.0), DARK)
+	_box(panel, Vector3(t, h, 0.012), c + Vector3(-w / 2 - t / 2, 0, 0.0), DARK)
+	_box(panel, Vector3(t, h, 0.012), c + Vector3(w / 2 + t / 2, 0, 0.0), DARK)
+	for k in 8:
+		_box(panel, Vector3(w / 11.0, 0.009, 0.006), c + Vector3(-w * 0.36 + k * w * 0.103, -h / 2 - 0.012, 0.008), PANEL)
+	for sx in [-1.0, 1.0]:
+		var knob := _cyl(panel, 0.009, 0.014, c + Vector3(sx * (w / 2 + 0.003), -h / 2 - 0.022, 0.012), PANEL)
+		knob.rotation_degrees.x = 90.0
+	# Glass over the screen.
+	var glass := _mat(Color(0.7, 0.75, 0.8, 0.04), 0.05)
+	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass.metallic_specular = 1.0
+	var gm := MeshInstance3D.new()
+	var q := QuadMesh.new()
+	q.size = Vector2(w, h)
+	q.material = glass
+	gm.mesh = q
+	gm.position = c + Vector3(0, 0, 0.003)
+	gm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	panel.add_child(gm)
+
+
 ## Master switch, ignition key and a row of light switches with labels.
 func _build_switches(panel: Node3D) -> void:
 	var y := -0.125
@@ -816,7 +1110,7 @@ func _build_switches(panel: Node3D) -> void:
 	var ign := _cyl(panel, 0.016, 0.012, Vector3(-0.44, y, 0.006), METAL)
 	ign.rotation_degrees.x = 90.0
 	_box(panel, Vector3(0.006, 0.026, 0.02), Vector3(-0.44, y, 0.02), DARK)
-	_label(panel, "MAGS", Vector3(-0.44, y + 0.03, 0.004))
+	_label(panel, "MAGS" if layout == "single" else "START", Vector3(-0.44, y + 0.03, 0.004))
 	# Master switch: a red split rocker.
 	for k in 2:
 		_box(panel, Vector3(0.014, 0.03, 0.014), Vector3(-0.395 + k * 0.016, y, 0.009), ACCENT_RED)
@@ -833,6 +1127,12 @@ func _build_switches(panel: Node3D) -> void:
 
 ## Throttle, mixture and carb heat knobs, and the flap lever.
 func _build_engine_controls(panel: Node3D) -> void:
+	if layout == "single":
+		_build_knobs(panel)
+	_build_flap_and_gear(panel)
+
+
+func _build_knobs(panel: Node3D) -> void:
 	var y := -0.19
 	_throttle_knob = Node3D.new()
 	_throttle_knob.position = Vector3(0.0, y, 0.0)
@@ -860,6 +1160,8 @@ func _build_engine_controls(panel: Node3D) -> void:
 	carb.rotation_degrees.x = 90.0
 	_label(panel, "CARB HEAT", Vector3(-0.06, y + 0.03, 0.004))
 
+
+func _build_flap_and_gear(panel: Node3D) -> void:
 	# Flap lever in its slot, with the knob shaped like a little flap.
 	_box(panel, Vector3(0.012, 0.09, 0.004), Vector3(0.15, -0.2, 0.003), DARK)
 	_flap_knob = Node3D.new()
@@ -890,16 +1192,29 @@ func _build_gauge_hardware(panel: Node3D) -> void:
 	var six := func(px: float, py: float) -> Vector3:
 		return Vector3(-0.22 + (px - 600.0) * six_px, 0.095 - (py - 250.0) * six_px, 0.006)
 	var r6 := 108.0 * six_px
-	var gauges := [
+	var gauges := []
+	if layout == "jet":
+		gauges = [[Vector3(-0.47, 0.11, 0.006), 0.07 * 108.0 / 256.0, [135.0]]]   # standby
+	else:
+		gauges = [
 		[six.call(200, 125), r6, []],              # airspeed
 		[six.call(600, 125), r6, [90.0]],          # attitude: the caging knob at the bottom
 		[six.call(1000, 125), r6, [135.0]],        # altimeter: the pressure-setting knob
 		[six.call(200, 375), r6, []],              # turn coordinator
 		[six.call(600, 375), r6, [135.0, 45.0]],   # heading: set knob and heading bug
 		[six.call(1000, 375), r6, []],             # vertical speed
-		[Vector3(0.055, 0.14, 0.006), 0.08 * 108.0 / 256.0, []],     # tach
-		[Vector3(0.055, 0.05, 0.006), 0.065 * 108.0 / 256.0, [135.0]],  # clock: its winder
-	]
+		]
+	if layout == "single":
+		gauges.append([Vector3(0.055, 0.14, 0.006), 0.08 * 108.0 / 256.0, []])        # tach
+		gauges.append([Vector3(0.055, 0.05, 0.006), 0.065 * 108.0 / 256.0, [135.0]])  # clock: its winder
+	elif layout == "twin":
+		gauges.append([Vector3(0.40, -0.04, 0.006), 0.065 * 108.0 / 256.0, [135.0]])
+		# The engine column: four rows of pairs (see Instruments, "turbo").
+		var k := 0.11 / 400.0
+		for row in 4:
+			for col in 2:
+				gauges.append([Vector3(0.057 + (100.0 + 200.0 * col - 200.0) * k, 0.075 - (125.0 + 250.0 * row - 500.0) * k, 0.006),
+					82.0 * k, []])
 	var bezel_mat := _mat(Color(0.06, 0.06, 0.065), 0.45)
 	var glass := _mat(Color(0.7, 0.75, 0.8, 0.035), 0.04)
 	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -941,8 +1256,8 @@ func _build_gauge_hardware(panel: Node3D) -> void:
 			for k in 10:   # knurling
 				var ka := TAU * k / 10.0
 				_box(panel, Vector3(0.0012, 0.0012, 0.012), kp + Vector3(cos(ka), sin(ka), 0) * r * 0.17, DARK)
-		# Mounting screws in the corners.
-		for q in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+		# Mounting screws in the corners (the small engine dials are mounted from behind).
+		for q in [] if r < 0.03 else [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
 			var sp := c + Vector3(q.x, q.y, 0) * r * 1.13 + Vector3(0, 0, 0.002)
 			var screw := _cyl(panel, r * 0.06, 0.003, sp, METAL)
 			screw.rotation_degrees.x = 90.0
@@ -1087,6 +1402,9 @@ func _build_floor_controls() -> void:
 				_box(pivot, Vector3(0.07, 0.006, 0.004), Vector3(0, -0.215 + k * 0.03, 0.058), DARK)
 			pivot.rotation.x = deg_to_rad(-20.0)
 			_pedals.append(pivot)
+	if layout != "single":
+		_build_pedestal()
+		return
 	# Trim wheel: upright in the centre console below the panel, half showing through a
 	# slot, with the white tab-position mark moving beside it.
 	var console_z := -1.38
@@ -1122,6 +1440,82 @@ func _build_floor_controls() -> void:
 	fl.position = Vector3(0, fy + 0.006, fz - 0.05)
 	fl.rotation_degrees.x = -90.0
 	add_child(fl)
+
+
+## The turbine types' centre pedestal, between the seats under the panel: the power
+## levers (and on the turboprop, the propeller and condition levers beside them), with
+## the elevator trim wheel on its left side.
+func _build_pedestal() -> void:
+	var top := -0.30
+	var z0 := -1.6
+	var z1 := -1.1
+	var floor_y: float = _fus_at((z0 + z1) * 0.5).y + 0.04
+	_box(self, Vector3(0.17, top - floor_y, z1 - z0), Vector3(0, (top + floor_y) * 0.5, (z0 + z1) * 0.5), PANEL)
+	_box(self, Vector3(0.175, 0.012, z1 - z0 + 0.005), Vector3(0, top - 0.004, (z0 + z1) * 0.5), DARK)
+	var turboprop := layout == "twin"
+	# [z on the pedestal, knob material, label, follows the throttle]
+	var rows := [[-1.5, DARK, "POWER", true], [-1.4, LEVER_BLUE, "PROP", false], [-1.3, ACCENT_RED, "COND", false]] \
+		if turboprop else [[-1.45, DARK, "THRUST", true]]
+	for row in rows:
+		for sx in [-1.0, 1.0]:
+			var x: float = sx * (0.035 if turboprop else 0.032)
+			_box(self, Vector3(0.012, 0.004, 0.09), Vector3(x, top + 0.003, row[0]), DARK)
+			var pivot := Node3D.new()
+			pivot.position = Vector3(x, top, row[0])
+			add_child(pivot)
+			_box(pivot, Vector3(0.008, 0.11, 0.012), Vector3(0, 0.055, 0), METAL)
+			if row[3]:
+				# Power / thrust: a broad grip, so both levers move under one hand.
+				_box(pivot, Vector3(0.04 if turboprop else 0.045, 0.028, 0.034), Vector3(-sx * 0.004, 0.118, 0), row[1])
+				_power_levers.append(pivot)
+			elif row[1] == LEVER_BLUE:
+				# Propeller: a ribbed knob.
+				var kb := _cyl(pivot, 0.014, 0.03, Vector3(0, 0.118, 0), LEVER_BLUE)
+				kb.rotation_degrees.z = 90.0
+				for k in 6:
+					var a := TAU * k / 6.0
+					_box(pivot, Vector3(0.032, 0.003, 0.003), Vector3(0, 0.118 + sin(a) * 0.014, cos(a) * 0.014), LEVER_BLUE)
+				pivot.rotation.x = deg_to_rad(-22.0)
+			else:
+				# Condition: a flat red paddle, at high idle.
+				_box(pivot, Vector3(0.012, 0.03, 0.03), Vector3(0, 0.12, 0), ACCENT_RED)
+				pivot.rotation.x = deg_to_rad(-10.0)
+		var lab := Label3D.new()
+		lab.text = row[2]
+		lab.font_size = 32
+		lab.pixel_size = 0.00022
+		lab.modulate = Color(0.85, 0.85, 0.82)
+		lab.rotation_degrees.x = -90.0
+		lab.position = Vector3(0, top + 0.004, row[0] + 0.035)
+		add_child(lab)
+	if not turboprop:
+		for t in [["MAX", -1.49], ["CLB", -1.465], ["IDLE", -1.41]]:
+			var tl := Label3D.new()
+			tl.text = t[0]
+			tl.font_size = 24
+			tl.pixel_size = 0.0002
+			tl.modulate = Color(0.85, 0.85, 0.82)
+			tl.rotation_degrees.x = -90.0
+			tl.position = Vector3(0.07, top + 0.004, t[1])
+			add_child(tl)
+	# Trim wheel on the left side, and its pointer on the top.
+	var tz := -1.22
+	_trim_wheel = Node3D.new()
+	_trim_wheel.position = Vector3(-0.095, top - 0.07, tz)
+	add_child(_trim_wheel)
+	var wheel := _cyl(_trim_wheel, 0.065, 0.02, Vector3.ZERO, DARK)
+	wheel.rotation_degrees.z = 90.0
+	for k in 16:
+		var a := TAU * k / 16.0
+		var rib := _cyl(_trim_wheel, 0.004, 0.024, Vector3(0, sin(a) * 0.065, cos(a) * 0.065), DARK)
+		rib.rotation_degrees.z = 90.0
+	_box(_trim_wheel, Vector3(0.022, 0.01, 0.012), Vector3(0, 0.064, 0), METAL)
+	_box(self, Vector3(0.006, 0.004, 0.12), Vector3(-0.065, top + 0.003, tz), DARK)
+	_trim_needle = Node3D.new()
+	_trim_needle.position = Vector3(-0.065, top + 0.007, tz)
+	_trim_needle.set_meta("base_z", tz)
+	add_child(_trim_needle)
+	_box(_trim_needle, Vector3(0.012, 0.006, 0.006), Vector3.ZERO, BODY)
 
 
 ## A round tube along `points` (a polyline), its rings kept from twisting.

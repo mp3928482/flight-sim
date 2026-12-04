@@ -7,6 +7,8 @@ uniform vec3 paint : source_color = vec3(0.94, 0.94, 0.92);
 uniform vec3 accent : source_color = vec3(0.1, 0.2, 0.45);
 uniform float roughness : hint_range(0.0, 1.0) = 0.3;
 uniform bool interior = false;   // cabin lining: no stripe or clearcoat
+uniform float stripe_from = -2.95;
+uniform float stripe_rise = 0.1;   // per metre aft, so the stripe sweeps up the tail
 
 varying vec3 local_pos;
 varying vec3 local_normal;
@@ -21,13 +23,22 @@ float rounded_box(vec2 p, vec2 center, vec2 half_size, float r) {
 	return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 
+// Windows, set by Airframe for each type: the windshield (between two stations, above
+// a height) and rounded side windows, each (centre z, centre y, half length, half
+// height) with a corner radius.
+uniform vec3 shield = vec3(-1.78, -1.02, 0.34);
+uniform int window_count = 3;
+uniform vec4 windows[12];
+uniform float window_r[12];
+
 bool is_window(vec3 p, vec3 n) {
-	if (p.z > -1.78 && p.z < -1.02 && p.y > 0.34) return true;   // windshield
-	if (abs(n.x) < 0.35) return false;                           // side windows only on the sides
+	if (p.z > shield.x && p.z < shield.y && p.y > shield.z) return true;   // windshield
+	if (abs(n.x) < 0.35) return false;                                    // side windows only on the sides
 	vec2 zy = vec2(p.z, p.y);
-	return rounded_box(zy, vec2(-0.58, 0.5), vec2(0.35, 0.19), 0.07) < 0.0
-		|| rounded_box(zy, vec2(0.24, 0.5), vec2(0.35, 0.19), 0.07) < 0.0
-		|| rounded_box(zy, vec2(1.12, 0.5), vec2(0.32, 0.13), 0.08) < 0.0;
+	for (int i = 0; i < window_count; i++) {
+		if (rounded_box(zy, windows[i].xy, windows[i].zw, window_r[i]) < 0.0) return true;
+	}
+	return false;
 }
 
 void fragment() {
@@ -36,9 +47,9 @@ void fragment() {
 	}
 	vec3 col = paint;
 	if (!interior) {
-		float s = -0.06 + max(local_pos.z - 0.4, 0.0) * 0.1;
+		float s = -0.06 + max(local_pos.z - 0.4, 0.0) * stripe_rise;
 		bool stripe = abs(local_pos.y - s) < 0.05 || abs(local_pos.y - s + 0.09) < 0.015;
-		if (local_pos.z > -2.95 && stripe) col = accent;
+		if (local_pos.z > stripe_from && stripe) col = accent;
 		CLEARCOAT = 1.0;
 		CLEARCOAT_ROUGHNESS = 0.1;
 	}

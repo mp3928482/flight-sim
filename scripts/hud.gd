@@ -113,7 +113,7 @@ func _process(delta: float) -> void:
 		"AoA      %+5.1f°" % rad_to_deg(a.alpha),
 		"G        %5.2f" % a.g_load,
 		"THR      %5.0f %%" % (a.throttle * 100.0),
-		"RPM      %5.0f" % a.engine_rpm,
+		("N1       %5.1f%%" % a.n1) if a.engine_type == "jet" else ("RPM      %5.0f" % a.engine_rpm),
 		"TRIM     %+5.0f %%" % (a.trim * 200.0),
 		"FLAPS    %5s" % ("UP" if a.flaps == 0 else "%d°" % roundi(a.flap_deg[a.flaps])),
 		"GEAR    %6s" % ("fixed" if not a.retractable else ("DOWN" if a.gear_position >= 1.0 else ("UP" if a.gear_position <= 0.0 else "moving"))),

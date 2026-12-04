@@ -1,8 +1,8 @@
 # Flight Sim Starter (Godot 4.7)
 
-A small but real flight sim: three 6-DOF light aircraft (a Cessna 172-class trainer, a
-Bonanza-class fast single, and the trainer on amphibious floats) with engine and propeller
-models, wind and turbulence, raycast landing gear and float hydrodynamics, streamed real-world
+A small but real flight sim: five 6-DOF aircraft (a Cessna 172-class trainer, a
+Bonanza-class fast single, the trainer on amphibious floats, a twin turboprop and a light
+jet) with piston, turboprop and turbofan engine models, each with its own synthesised sound, wind and turbulence, raycast landing gear and float hydrodynamics, streamed real-world
 terrain draped in aerial photos, with OpenStreetMap land cover and real buildings, in two
 locations (the Swiss Alps and the Virgin Islands), lit airports and seaplane bases,
 day/dusk/night, an autopilot that flies approaches, an autothrottle, a moving map, a detailed
@@ -20,7 +20,7 @@ straight from the cockpit.)
 ## Aircraft
 
 Press **Y** to switch aircraft (the flight restarts; your choice is remembered, and
-`godot --path . -- --aircraft=fast` picks one for a single run). All three are defined in
+`godot --path . -- --aircraft=fast` picks one for a single run). All five are defined in
 `scripts/fleet.gd` as overrides of the flight model and the 3D model.
 
 | | Trainer | Fast single | Amphibian (`seaplane`) |
@@ -31,6 +31,21 @@ Press **Y** to switch aircraft (the flight restarts; your choice is remembered, 
 | Cruise (75% power, low level) | about 110 kt | about 160 kt, 180 kt flat out | about 100 kt |
 | Climb | about 700 fpm at 75 kt | about 1,200 fpm at 120 kt | about 650 fpm at 75 kt |
 | Stall (clean / full flap) | 44 / 33 kt | 62 / 52 kt | 48 / 36 kt |
+
+| | Twin turboprop (`twin`) | Light jet (`jet`) |
+|---|---|---|
+| Layout | low wing, T-tail, engines in wing nacelles, retractable gear, cabin with five windows a side | low swept wing, T-tail, two turbofans on the tail cone, retractable gear |
+| Engines | 2 × 750 shp turbines, flat rated to about 11,000 ft, 4-blade constant-speed props (2,000 rpm takeoff, 1,800 cruise) | 2 × 1,950 lbf turbofans, N1 spools from 24% idle in about 6 s |
+| Weight | 4,800 kg | 4,500 kg |
+| Speed | about 250 kt flat out low down | 265 kt at 60% N1 low down (it will overspeed at full thrust); climbs about 3,000 fpm at 300 kt; cruise up high near Mach 0.7 (drag rises steeply past 0.68) |
+| Stall (clean / full flap) | 85 / 71 kt | 93 / 80 kt |
+| Approach (Vref) | 100 kt | 110 kt: it needs a long runway (St. Thomas, not Culebra) |
+| Cockpit | classic round gauges: the six-pack, an engine column of torque, ITT, prop rpm and turbine % for each engine, fuel and oil gauges; power, prop and condition levers on a centre pedestal | glass: a primary flight display (attitude, speed tape with trend vector and bugs, altitude tape, vertical speed, heading with bug, track and bearing to the destination, autopilot modes), a multi-function display (N1, ITT, oil, N2, fuel flow and fuel, flaps, gear and trim, and a heading-up moving map with terrain, airports and the route), a standby instrument; thrust levers on the pedestal |
+| Sound | each prop's four-blade buzz (the two drift in and out of step, a slow beat), turbine whine and combustion roar | fan whine that sweeps up and down with N1 as the engines spool, core whine, exhaust roar, buzz saw near full power; a stick shaker near the stall and an overspeed clacker |
+
+**Flying the turbines:** the power lever sets the gas generator speed, which follows it with
+a lag, a short one for the turboprop and several seconds for the jet, so lead your power
+changes. The fan's whine tells you the jet is spooling up before the thrust arrives.
 
 **Flying the fast single:** rotate at about 70 kt and raise the gear (**I**, or the left stick
 click) once you're climbing away. It takes 6 seconds to come up and adds a lot of drag while
@@ -258,8 +273,8 @@ On Hyprland the window tiles. Toggle floating if you want the 1600×900 window.
 | Look left / right | J / K, or drag with the right mouse button | Hold Y + right stick |
 | Reset on nearest runway / air start | R / T | Back / Start |
 | Cycle weather | V | — |
-| Landing gear up / down (fast single, amphibian) | I | Left stick click |
-| Next aircraft (trainer → fast single → amphibian) | Y | — |
+| Landing gear up / down (fast single, amphibian, twin, jet) | I | Left stick click |
+| Next aircraft (trainer → fast single → amphibian → twin → jet) | Y | — |
 | Aerial photos off / on | F2 | — |
 | Day / dusk / night | L | — |
 | Next location (Alps ↔ Virgin Islands) | O | — |

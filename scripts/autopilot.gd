@@ -334,6 +334,8 @@ func _plan_end(info: Dictionary, land: float) -> Dictionary:
 		turn = 1.0 if hr <= hl else -1.0
 	var v: Array = _ac.v_speeds
 	var speeds := [roundf(float(v[2]) * 1.6), roundf(float(v[2]) * 1.45), roundf(float(v[2]) * 1.3)]
+	if _ac.vref_kt > 0.0:
+		speeds = [roundf(_ac.vref_kt * 1.35), roundf(_ac.vref_kt * 1.2), _ac.vref_kt]
 	# Fly the outbound leg off to the other side of the centreline, by the width of the
 	# turn back inbound, so that turn ends on the centreline instead of a turn's width
 	# past it: as far over as the ground there doesn't make the outbound leg fly higher.
@@ -1027,8 +1029,11 @@ func _autoland(delta: float) -> void:
 	_roll_time += delta
 	var on_water: bool = a.afloat
 	a.aileron = move_toward(a.aileron, clampf(-1.2 * bank - 0.3 * p, -0.5, 0.5), 1.5 * delta)
-	# Lower the nose gently (on floats, keep the stick back to keep the bows up).
-	a.elevator = move_toward(a.elevator, 0.3 if on_water else 0.0, 0.5 * delta)
+	# Lower the nose gently (on floats, keep the stick back to keep the bows up), with a
+	# little forward stick while the nose is still high, so a fast touchdown doesn't
+	# fly off again.
+	var lower := -0.2 if pitch > deg_to_rad(2.5) and a.ias > 20.0 else 0.0
+	a.elevator = move_toward(a.elevator, 0.3 if on_water else lower, 0.5 * delta)
 	var want := course - clampf(x * 1.5, -8.0, 8.0)
 	var err := wrapf(want - a.heading_deg(), -180.0, 180.0)
 	a.rudder = clampf(pilot_rudder + 0.12 * err - 0.12 * r, -1.0, 1.0)
