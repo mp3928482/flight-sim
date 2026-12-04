@@ -31,7 +31,8 @@ extends Node
 ## disconnects.
 
 const ORBIT_RADIUS := 900.0      # m
-const ARRIVAL_DISTANCE := 2500.0 # m from the field where NAV starts circling
+const ARRIVAL_DISTANCE := 2500.0 # m from the field where NAV starts circling (autoland off)
+const AUTO_APPROACH_DISTANCE := 12000.0  # m: NAV with autoland on starts the approach here
 const MAX_BANK_DEG := 25.0
 const TURN_IN_BANK_DEG := 30.0   # the turn back inbound, slowed down: steeper, tighter
 const MAX_VS := 3.5              # m/s (about 700 ft/min)
@@ -46,6 +47,7 @@ var heading_bug := 0.0       # degrees true
 var altitude_target := 0.0   # m above sea level
 var destination := -1        # index into airports(); -1 = none
 var orbiting := false
+var _auto_tried := false  # NAV has started the approach to this destination by itself
 ## Set by the map while it is open: the d-pad then picks a destination instead.
 var map_open := false
 ## Minimum safe altitude for the straight line to the destination: the highest ground
@@ -105,8 +107,14 @@ func _physics_process(delta: float) -> void:
 	if Input.is_action_just_pressed("autothrottle"):
 		toggle_autothrottle()
 	if Input.is_action_just_pressed("autoland"):
-		autoland = not autoland
-		_ac.notice.emit("Autoland: on" if autoland else "Autoland: off (hands over at 100 ft)")
+		if engaged and lateral == "NAV" and destination >= 0:
+			# Flying to a destination: "land there". Autoland on, and the approach now.
+			autoland = true
+			_auto_tried = true
+			start_approach()
+		else:
+			autoland = not autoland
+			_ac.notice.emit("Autoland: on" if autoland else "Autoland: off (hands over at 100 ft)")
 	if autothrottle and _ac.throttle_axis < 0 and not (engaged and lateral == "APR"):
 		var dv := (5.0 if _repeat_pressed("throttle_up", delta) else 0.0) \
 			- (5.0 if _repeat_pressed("throttle_down", delta) else 0.0)
@@ -180,7 +188,9 @@ func toggle_nav() -> void:
 	else:
 		lateral = "NAV"
 		orbiting = false
-		_ac.notice.emit("Autopilot: %s, ALT %d ft  (H again: approach)" % [mode_text(), altitude_ft()])
+		_auto_tried = false
+		var then := ", or by itself 12 km out" if autoland else ""
+		_ac.notice.emit("Autopilot: %s, ALT %d ft  (H again or F4: approach and land%s)" % [mode_text(), altitude_ft(), then])
 
 
 ## Approach mode to the destination: plans the approach and arms it.
@@ -432,6 +442,7 @@ func next_destination(step: int) -> void:
 	order.push_front(-1)
 	destination = order[posmod(order.find(destination) + step, order.size())]
 	orbiting = false
+	_auto_tried = false
 	_update_msa()
 	if lateral == "APR":
 		lateral = "NAV"  # a new destination: navigate there first
@@ -523,7 +534,13 @@ func fly(delta: float) -> void:
 		if info.is_empty():
 			lateral = "HDG"
 		else:
-			if not orbiting and info.distance < ARRIVAL_DISTANCE:
+			if autoland and not _auto_tried and info.distance < AUTO_APPROACH_DISTANCE:
+				# Nearly there, with autoland on: fly the approach and land, rather than
+				# circle the field waiting to be told to.
+				_auto_tried = true
+				a.notice.emit("Nearing %s: starting the approach to land" % info.icao)
+				start_approach()
+			if lateral == "NAV" and not orbiting and info.distance < ARRIVAL_DISTANCE:
 				orbiting = true
 				a.notice.emit("Over %s: circling. Take over to land" % info.name)
 			wanted = info.bearing

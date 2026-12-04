@@ -78,8 +78,9 @@ and Culebra and Vieques (Puerto Rico).
   offshore (shaded from the water depth behind it), with foam at the shore. The coastline comes
   from OpenStreetMap; the elevation tiles are flat at 0 m over most of this sea, so the sea floor
   is made up from distance to the shore. Touch the water and you've ditched: R or T to go again.
-- **Look:** aerial photos over the US islands (USGS, public domain; the British islands have
-  none, so they keep the painted ground), dry scrub forest on the hills, sunburnt grass, sandy
+- **Look:** aerial photos over the US islands (USGS, public domain) and satellite imagery over
+  the British ones (Sentinel-2 cloudless by EOX, 10 m per pixel: softer, but the real
+  ground; its brightest pixels are toned down so white roofs don't smear into snow), dry scrub forest on the hills, sunburnt grass, sandy
   beaches, coconut palms along the shore and in town (curved, ringed trunks, feathery fronds,
   coconuts), and about 68,000 real buildings from OpenStreetMap in pastel colours, mostly with
   flat concrete roofs.
@@ -90,6 +91,12 @@ and Culebra and Vieques (Puerto Rico).
   and loungers on the sand, palms, and a crowd of boats anchored off the beach (you're meant
   to swim ashore). It's labelled on the map. Landmarks like this are listed in
   `location.json` and built in full detail as soon as you're nearby.
+- **Cruise ships:** two alongside the West Indian Company Dock at Havensight (Charlotte Amalie)
+  and one at the cruise pier in Road Town, Tortola, berthed where OpenStreetMap has the piers.
+  Each is about 290 m long: a hull with a raked bow and portholes, ten decks of balcony cabins
+  stepping back at both ends, the bridge and its wings, lifeboats along both sides, a sun deck
+  with pools and a coloured funnel (three paint schemes). Most cabins light up at night, and
+  the ships are solid. They're `cruise_ship` (and `pier`) entries in `location.json`.
 - **Weather:** the easterly trade wind (the weather presets turn about it, so "Light breeze" is
   straight down runway 10), and the transponder shows the US VFR code 1200.
 
@@ -139,7 +146,11 @@ cached in `user://imagery_cache`, in three nested windows that follow you: about
 1.6 m per pixel, 13 km at 6.6 m, and 55 km at 26 m. Each window is a wrap-around texture, so
 as you fly only the new row of tiles is fetched. The terrain shader blends the finest window
 that has a photo over the painted ground, with the painted detail still adding grain close up.
-Where the service has no photo (outside its country), the painted ground shows instead.
+Where the service has no photo (outside its country), the painted ground shows instead, or a
+location's `fallback` service fills in: the Virgin Islands use Sentinel-2 cloudless (EOX,
+CC BY-NC-SA 4.0) for the British islands. The USGS tiles at the edge of its coverage are part
+photo, part plain white (once drawn as a white band across the sea off Road Town): the white
+is cut out and the fallback shows through.
 **F2** turns the photos off and on (remembered). Sources: swisstopo SWISSIMAGE for the Alps
 (© swisstopo, free to use), and the USGS National Map for the US Virgin Islands and Puerto
 Rico (public domain). The credit shows on the map.
@@ -251,7 +262,7 @@ On Hyprland the window tiles. Toggle floating if you want the 1600×900 window.
 | Autopilot on (hold heading and altitude) / off | P | X |
 | Autopilot: fly to destination (NAV) → approach (APR) → heading hold | H (or P with the map open, for NAV) | X (map open) |
 | Autothrottle on / off (then Shift / Ctrl set its speed ±5 kt) | F3 | — |
-| Autoland on / off (off: the approach hands over at 100 ft) | F4 | — |
+| Autoland on / off (off: the approach hands over at 100 ft); in NAV: approach and land now | F4 | — |
 | Autopilot altitude ±100 ft | Page Up / Page Down | D-pad ↑ ↓ (autopilot on) |
 | Autopilot heading ±5° | , / . | D-pad ← → (autopilot on) |
 
@@ -301,9 +312,10 @@ yours,** unless you turn on the autothrottle.
   5° per press, or repeatedly while held.
 - **NAV:** flies straight to the destination airport, correcting for wind. Turning the heading
   bug drops back to HDG. N (or the d-pad with the map open) cycles destinations, nearest first, skipping the airport you're already at.
-  About 2.5 km out it switches to CIRCLE, a left-hand orbit 900 m around the field, until you take
-  over to land.
-- **APR (approach):** press H again while in NAV. The autopilot flies a straight-in approach to
+  With autoland on (the default) it starts the approach by itself 12 km out, and lands. With
+  autoland off, about 2.5 km out it switches to CIRCLE, a left-hand orbit 900 m around the
+  field, until you take over to land (or press H or F4 for the approach).
+- **APR (approach):** press H again (or F4) while in NAV, or let NAV start it on arrival. The autopilot flies a straight-in approach to
   the destination's runway end that faces the wind (or the other end, if high ground makes the
   into-wind one steep and the tailwind is under 10 kt), and to a seaplane base's water lane on
   the amphibian:
@@ -571,4 +583,5 @@ about a second of opposite rudder and forward stick.
 3. **Your own aircraft model:** import a glTF in place of the `Airframe` node. Keep the
    control-surface pivots, or call your own animation from `update_visuals()`.
 4. **Higher fidelity:** bind JSBSim through GDExtension and use Godot only for rendering and input.
-5. **Photos for the British Virgin Islands:** find an openly licensed imagery source for them.
+5. **Sharper photos for the British Virgin Islands:** the Sentinel-2 fallback is 10 m per
+   pixel; an openly licensed sub-metre source would match the US islands.

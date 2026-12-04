@@ -12,7 +12,11 @@ extends Node
 ## texture: a tile at (x, y) always lives in slot (x mod 8, y mod 8), so when the camera
 ## moves only the new row of tiles is fetched and written. The terrain shader blends the
 ## finest level that has data over the procedural ground, and fades out at the window edges.
-## Tiles the service doesn't have (outside its country, say) stay transparent.
+## Tiles the service doesn't have (outside its country, say) stay transparent, or come
+## from a second service, "fallback": {"url": …, "credit": …}, where the location has one
+## (the Virgin Islands: Sentinel-2 satellite imagery for the British islands, which the
+## USGS photos stop short of). The USGS tiles at the edge of its coverage are part photo,
+## part plain white: the white is cut out and the fallback shows through there.
 ##
 ## F2 turns the photos on and off.
 
@@ -25,6 +29,8 @@ const MAX_REQUESTS := 6
 var url := ""
 var zoom := 16
 var credit := ""
+var fallback_url := ""
+var fallback_credit := ""
 var enabled := true
 
 var _cache := ""
@@ -53,6 +59,9 @@ func setup(spec: Dictionary, dem: Dem, material: ShaderMaterial, location_id: St
 	url = spec.get("url", "")
 	zoom = int(spec.get("zoom", 16))
 	credit = spec.get("credit", "")
+	var fb: Dictionary = spec.get("fallback", {})
+	fallback_url = fb.get("url", "")
+	fallback_credit = fb.get("credit", "")
 	_dem = dem
 	_material = material
 	_cache = "%s/%s" % [CACHE_DIR, location_id]
@@ -167,18 +176,25 @@ func _pump() -> void:
 		var e: Array = _queue.pop_front()
 		var lv := _levels[e[0]]
 		var t: Vector2i = e[1]
-		var key := _key(lv.zoom, t)
-		if not _still_wanted(lv, t) or _in_flight.has(key) or _missing.has(key):
+		# Source 0: the main service. 1: the fallback, under what the main one had (e[3]).
+		var src: int = e[2] if e.size() > 2 else 0
+		var under: Image = e[3] if e.size() > 3 else null
+		var key := _key(lv.zoom, t) if src == 0 else "fb/" + _key(lv.zoom, t)
+		if not _still_wanted(lv, t) or _in_flight.has(key):
+			continue
+		if _missing.has(key):
+			if src == 0 and not fallback_url.is_empty():
+				_queue.push_front([e[0], t, 1, null])
 			continue
 		var path := "%s/%s.jpg" % [_cache, key]
 		if FileAccess.file_exists(path):
 			var bytes := FileAccess.get_file_as_bytes(path)
-			_decode(e[0], t, bytes)
+			_decode(e[0], t, bytes, src, under)
 			continue
 		var r: HTTPRequest = _idle.pop_back()
 		_in_flight[key] = true
-		r.set_meta("tile", [e[0], t])
-		var u := url.replace("{z}", str(lv.zoom)).replace("{x}", str(t.x)).replace("{y}", str(t.y))
+		r.set_meta("tile", [e[0], t, src, under])
+		var u := (url if src == 0 else fallback_url).replace("{z}", str(lv.zoom)).replace("{x}", str(t.x)).replace("{y}", str(t.y))
 		if r.request(u) != OK:
 			_in_flight.erase(key)
 			_idle.append(r)
@@ -191,8 +207,11 @@ func _still_wanted(lv: Level, t: Vector2i) -> bool:
 func _on_request_completed(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray, r: HTTPRequest) -> void:
 	var e: Array = r.get_meta("tile")
 	_idle.append(r)
+	if e[0] >= _levels.size():
+		return
 	var lv := _levels[e[0]]
-	var key := _key(lv.zoom, e[1])
+	var src: int = e[2]
+	var key := _key(lv.zoom, e[1]) if src == 0 else "fb/" + _key(lv.zoom, e[1])
 	_in_flight.erase(key)
 	if result == HTTPRequest.RESULT_SUCCESS and code == 200 and body.size() > 100:
 		var path := "%s/%s.jpg" % [_cache, key]
@@ -200,13 +219,18 @@ func _on_request_completed(result: int, code: int, _headers: PackedStringArray, 
 		var f := FileAccess.open(path, FileAccess.WRITE)
 		if f:
 			f.store_buffer(body)
-		_decode(e[0], e[1], body)
+		_decode(e[0], e[1], body, src, e[3])
 	elif result == HTTPRequest.RESULT_SUCCESS and code in [204, 400, 404]:
 		_missing[key] = true  # outside the service's coverage
+		if src == 0 and not fallback_url.is_empty():
+			_queue.push_front([e[0], e[1], 1, null])
+	elif src == 1 and e[3] != null:
+		_tile_ready(e[0], e[1], e[3])  # (no fallback after all: what the main service had)
 	_pump()
 
 
-func _decode(k: int, t: Vector2i, bytes: PackedByteArray) -> void:
+func _decode(k: int, t: Vector2i, bytes: PackedByteArray, src := 0, under: Image = null) -> void:
+	var fb := not fallback_url.is_empty()
 	_task_ids.append(WorkerThreadPool.add_task(func() -> void:
 		var img := Image.new()
 		var err := ERR_FILE_UNRECOGNIZED
@@ -219,7 +243,66 @@ func _decode(k: int, t: Vector2i, bytes: PackedByteArray) -> void:
 		if err != OK or img.get_width() != TILE or img.get_height() != TILE:
 			return
 		img.convert(Image.FORMAT_RGBA8)
-		_tile_ready.call_deferred(k, t, img)))
+		if src == 1:
+			_soften_highlights(img)
+			if under != null:
+				img.blend_rect(under, Rect2i(0, 0, TILE, TILE), Vector2i.ZERO)
+			_tile_ready.call_deferred(k, t, img)
+		elif _cut_white(img) and fb:
+			_want_fallback.call_deferred(k, t, img)
+		else:
+			_tile_ready.call_deferred(k, t, img)))
+
+
+## Makes the plain white fill of a tile at the edge of the service's coverage transparent
+## (and a pixel round it, the JPEG's fringe); some tiles come already transparent there. Leaves white roofs and surf alone: only a
+## tile with a large white area counts. Whether it cut anything.
+static func _cut_white(img: Image) -> bool:
+	var data := img.get_data()
+	var n := TILE * TILE
+	var white := PackedByteArray()
+	white.resize(n)
+	var count := 0
+	for i in n:
+		var o := i * 4
+		if data[o + 3] < 16 or mini(data[o], mini(data[o + 1], data[o + 2])) > 236:
+			white[i] = 1
+			count += 1
+	if count < n / 50:
+		return false
+	for y in TILE:
+		for x in TILE:
+			var i := y * TILE + x
+			var near := white[i] == 1
+			if not near:
+				for d in [Vector2i(-2, 0), Vector2i(2, 0), Vector2i(0, -2), Vector2i(0, 2), Vector2i(-1, -1), Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1)]:
+					var q: Vector2i = Vector2i(x, y) + (d as Vector2i)
+					if q.x >= 0 and q.y >= 0 and q.x < TILE and q.y < TILE and white[q.y * TILE + q.x] == 1:
+						near = true
+						break
+			if near:
+				data[i * 4 + 3] = 0
+	img.set_data(TILE, TILE, false, Image.FORMAT_RGBA8, data)
+	return true
+
+
+## The fallback is satellite imagery at 10 m a pixel: white roofs blur into bright
+## blotches that read as snow. Pull the brightest pixels down towards the land around them.
+static func _soften_highlights(img: Image) -> void:
+	var data := img.get_data()
+	for i in range(0, data.size(), 4):
+		var lum := (data[i] * 3 + data[i + 1] * 6 + data[i + 2]) / 10
+		if lum > 125:
+			# Scaled as a whole, so the colour stays (sand stays sandy, only darker).
+			var k := (125.0 + (lum - 125) * 0.25) / lum
+			for c in 3:
+				data[i + c] = int(data[i + c] * k)
+	img.set_data(TILE, TILE, false, Image.FORMAT_RGBA8, data)
+
+
+func _want_fallback(k: int, t: Vector2i, img: Image) -> void:
+	_queue.push_front([k, t, 1, img])
+	_pump()
 
 
 func _tile_ready(k: int, t: Vector2i, img: Image) -> void:

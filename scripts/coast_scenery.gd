@@ -287,3 +287,142 @@ static func umbrella_set(seed: int) -> Node3D:
 		lounger.rotation.x = -0.12
 		root.add_child(lounger)
 	return root
+
+
+# ---------------------------------------------------------------- cruise ships
+
+## Paint schemes: [boot top, waterline stripe, funnel, funnel top].
+const CRUISE_STYLES := [
+	[Color(0.07, 0.1, 0.22), Color(0.07, 0.25, 0.55), Color(0.08, 0.2, 0.5), Color(0.05, 0.05, 0.06)],
+	[Color(0.45, 0.08, 0.06), Color(0.85, 0.15, 0.1), Color(0.88, 0.12, 0.1), Color(0.08, 0.08, 0.1)],
+	[Color(0.06, 0.12, 0.2), Color(0.05, 0.55, 0.65), Color(0.95, 0.75, 0.1), Color(0.06, 0.06, 0.07)],
+]
+
+static var _ship_mats: Array[ShaderMaterial] = []
+
+
+## Lights in the cabins at dusk and night (0..1).
+static func set_night(amount: float) -> void:
+	for m in _ship_mats:
+		m.set_shader_parameter("night", amount)
+
+
+## A 290 m cruise ship, bow towards -Z, waterline at y = 0: a hull with a raked bow and a
+## flat transom, ten decks of balcony cabins stepping back at both ends, the bridge with
+## its wings, lifeboats along both sides, a sun deck with pools, and the funnel aft.
+## About the size of the ships that call at St. Thomas and Tortola.
+static func cruise_ship(style: int) -> Node3D:
+	var sc: Array = CRUISE_STYLES[posmod(style, CRUISE_STYLES.size())]
+	var root := Node3D.new()
+	root.name = "CruiseShip"
+	var length := 290.0
+	var beam := 36.0
+	var draft := 8.0
+	var main_deck := 15.0
+	var bow := -length * 0.5
+	var mat := func(part: int) -> ShaderMaterial:
+		var m := ShaderMaterial.new()
+		m.shader = preload("res://shaders/cruise_ship.gdshader")
+		m.set_shader_parameter("part", part)
+		m.set_shader_parameter("boot", sc[0])
+		m.set_shader_parameter("trim", sc[1])
+		_ship_mats.append(m)
+		return m
+	var add := func(mesh: Mesh, m: Material) -> void:
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		mi.material_override = m
+		root.add_child(mi)
+
+	# The hull: rings from the bow to the stern, each from the starboard deck edge down
+	# round the bilge to the port one.
+	var hull := SurfaceTool.new()
+	hull.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var n := 40
+	var rings := []
+	for k in n + 1:
+		var t := float(k) / n
+		var fine := minf(t / 0.2, 1.0)
+		var hb := beam * 0.5 * pow(sin(fine * PI * 0.5), 0.65) * (1.0 - 0.04 * maxf(t - 0.85, 0.0) / 0.15)
+		var top := main_deck + 3.0 * pow(1.0 - minf(t / 0.25, 1.0), 2.0)
+		# The stem rakes forward above the water: the bottom of the bow starts further aft.
+		var z := bow + length * t
+		var zb := bow + 10.0 + (length - 10.0) * t
+		var bb := beam * 0.5 * pow(sin(minf((zb - bow) / length / 0.2, 1.0) * PI * 0.5), 0.65)
+		rings.append([
+			Vector3(hb, top, z), Vector3(hb, 2.0, z), Vector3(bb * 0.97, -draft * 0.55, zb),
+			Vector3(bb * 0.75, -draft * 0.95, zb), Vector3(0.0, -draft, zb),
+			Vector3(-bb * 0.75, -draft * 0.95, zb), Vector3(-bb * 0.97, -draft * 0.55, zb),
+			Vector3(-hb, 2.0, z), Vector3(-hb, top, z),
+		])
+	for k in n:
+		var a: Array = rings[k]
+		var b: Array = rings[k + 1]
+		for j in a.size() - 1:
+			_quad(hull, a[j], a[j + 1], b[j + 1], b[j])
+		_quad(hull, a[a.size() - 1], a[0], b[0], b[b.size() - 1])  # the deck
+	var last: Array = rings[n]
+	for j in range(1, last.size() - 1):
+		hull.add_vertex(last[0])
+		hull.add_vertex(last[j + 1])
+		hull.add_vertex(last[j])
+	hull.generate_normals()
+	add.call(hull.commit(), mat.call(0))
+
+	# The superstructure: three tiers of cabin decks, terraced fore and aft.
+	var sup := SurfaceTool.new()
+	sup.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var dh := 2.9
+	var tiers := [[0, 4, -95.0, 132.0, beam - 0.6], [4, 8, -88.0, 126.0, beam - 0.6], [8, 10, -80.0, 118.0, beam - 3.0]]
+	for tr in tiers:
+		var y0: float = main_deck + tr[0] * dh
+		var y1: float = main_deck + tr[1] * dh
+		_box(sup, Vector3(0, (y0 + y1) * 0.5, (tr[2] + tr[3]) * 0.5), Vector3(tr[4], y1 - y0, tr[3] - tr[2]))
+	# The bridge and its wings, across the front of the middle tier.
+	_box(sup, Vector3(0, main_deck + 7.5 * dh, -88.0 - 2.5), Vector3(beam + 4.0, dh, 5.0))
+	add.call(sup.commit(), mat.call(1))
+
+	var white := Scenery.plain_mat(Color(0.94, 0.94, 0.93), false)
+	var deck := Scenery.plain_mat(Color(0.72, 0.6, 0.45), false)
+	var pool := Scenery.plain_mat(Color(0.1, 0.55, 0.75), false)
+	var orange := Scenery.plain_mat(Color(0.95, 0.45, 0.08), false)
+	var funnel := Scenery.plain_mat(sc[2], false)
+	var cap := Scenery.plain_mat(sc[3], false)
+	var top_y := main_deck + 10.0 * dh
+	var parts := {}
+	var put := func(m: Material, center: Vector3, size: Vector3) -> void:
+		if not parts.has(m):
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			parts[m] = st
+		_box(parts[m], center, size)
+	# Sun deck, pools and the lido's roof.
+	put.call(deck, Vector3(0, top_y + 0.6, 10.0), Vector3(30.0, 1.2, 170.0))
+	put.call(pool, Vector3(0, top_y + 1.25, -15.0), Vector3(12.0, 0.2, 20.0))
+	put.call(pool, Vector3(0, top_y + 1.25, 35.0), Vector3(10.0, 0.2, 14.0))
+	put.call(white, Vector3(0, top_y + 4.0, -45.0), Vector3(26.0, 5.0, 30.0))
+	# Mast and radar over the bridge.
+	put.call(white, Vector3(0, top_y + 5.5, -68.0), Vector3(1.2, 11.0, 1.2))
+	put.call(white, Vector3(0, top_y + 9.0, -68.0), Vector3(7.0, 0.5, 1.0))
+	# The funnel, aft, with its dark top.
+	put.call(funnel, Vector3(0, top_y + 7.5, 78.0), Vector3(10.0, 13.0, 20.0))
+	put.call(cap, Vector3(0, top_y + 14.5, 79.0), Vector3(10.4, 1.5, 19.0))
+	# Lifeboats along both sides, just above the main deck.
+	for side in [-1.0, 1.0]:
+		for k in 11:
+			var z := -72.0 + k * 16.0
+			put.call(orange, Vector3(side * (beam * 0.5 + 1.6), main_deck + 3.2, z), Vector3(3.4, 2.4, 11.0))
+			put.call(white, Vector3(side * (beam * 0.5 + 1.6), main_deck + 4.6, z), Vector3(3.0, 0.6, 10.0))
+	for m in parts:
+		add.call(parts[m].commit(), m)
+
+	# Solid: fly into it and you hit it.
+	var body := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(beam, top_y + 2.0, length * 0.92)
+	shape.shape = box
+	shape.position = Vector3(0, (top_y + 2.0) * 0.5, 0)
+	body.add_child(shape)
+	root.add_child(body)
+	return root

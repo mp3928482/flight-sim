@@ -110,6 +110,7 @@ var _task_ids: Array[int] = []
 var _missing := 0
 var _ocean: MeshInstance3D
 var _keepout := []            # [Vector2 centre, radius]: no trees or houses (landmarks)
+var _boat_keepout := []       # [Vector2 centre, radius]: no sailboats (cruise ships, piers)
 var _landmarks_pending := []  # [kind, name, Vector2 local, facing °] waiting for their ground
 var _sea_body: StaticBody3D
 var imagery: Imagery
@@ -148,10 +149,13 @@ func _ready() -> void:
 		print("No baked OpenStreetMap data in %s; using procedural land cover" % osm_dir)
 	for lm in landmarks:
 		var lp := dem.latlon_to_local(lm[2], lm[3])
-		_landmarks_pending.append([lm[0], lm[1], lp, float(lm[4])])
-		_keepout.append([lp, 45.0])
-		if land_cover.loaded:
-			land_cover.places.append([lm[1], lp, 2])  # labelled on the map
+		_landmarks_pending.append([lm[0], lm[1], lp, float(lm[4]), lm])
+		if lm[0] == "beach_bar":
+			_keepout.append([lp, 45.0])
+			if land_cover.loaded:
+				land_cover.places.append([lm[1], lp, 2])  # labelled on the map
+		else:
+			_boat_keepout.append([lp, 200.0 if lm[0] == "cruise_ship" else float(lm[5]) * 0.5 + 40.0])
 	for lake in lakes:
 		var a := dem.latlon_to_local(lake[2], lake[3])  # north-west corner (lat max → smaller z)
 		var b := dem.latlon_to_local(lake[1], lake[4])
@@ -293,6 +297,7 @@ var _night := 0.0
 func set_night(amount: float) -> void:
 	_night = amount
 	Buildings.set_night(amount)
+	CoastScenery.set_night(amount)
 
 
 ## Airports for the map and the autopilot. pos is in local metres (add origin_offset to
@@ -1036,6 +1041,13 @@ func _scatter_boats(out: Dictionary, x0: float, z0: float, size: float, rng: Ran
 		var z := z0 + rng.randf() * size
 		if lc.class_at(x, z) != LandCover.SEA or s.in_corridor(x, z):
 			continue
+		var kept := false
+		for ko in _boat_keepout:
+			if Vector2(x, z).distance_to(ko[0]) < ko[1]:
+				kept = true
+				break
+		if kept:
+			continue
 		var d := lc.shore_distance(x, z)
 		if d < 35.0:
 			continue
@@ -1098,6 +1110,34 @@ func _build_landmarks() -> void:
 		match lm[0]:
 			"beach_bar":
 				_build_beach_bar(lm[1], c, lm[3], s)
+			"cruise_ship":
+				# [kind, name, lat, lon, heading of the bow, paint scheme]
+				var ship := CoastScenery.cruise_ship(int(lm[4][5]) if lm[4].size() > 5 else 0)
+				ship.name = "Landmark_" + str(lm[1]).validate_node_name()
+				ship.transform = Transform3D(Basis(Vector3.UP, -deg_to_rad(lm[3])), Vector3(c.x, 0.0, c.y))
+				add_child(ship)
+				print("Landmark: %s" % lm[1])
+			"pier":
+				# [kind, name, lat, lon, heading along it, length m, width m]: a concrete pier
+				# 2 m above the water, from its centre.
+				var pier := Node3D.new()
+				pier.name = "Landmark_" + str(lm[1]).validate_node_name()
+				var size := Vector3(float(lm[4][6]), 5.0, float(lm[4][5]))
+				var mi := MeshInstance3D.new()
+				var bm := BoxMesh.new()
+				bm.size = size
+				mi.mesh = bm
+				mi.material_override = Scenery.plain_mat(Color(0.72, 0.71, 0.68), false)
+				pier.add_child(mi)
+				var body := StaticBody3D.new()
+				var shape := CollisionShape3D.new()
+				var bs := BoxShape3D.new()
+				bs.size = size
+				shape.shape = bs
+				body.add_child(shape)
+				pier.add_child(body)
+				pier.transform = Transform3D(Basis(Vector3.UP, -deg_to_rad(lm[3])), Vector3(c.x, -0.5, c.y))
+				add_child(pier)
 
 
 ## A beach bar facing `facing` (compass °, towards the sea), with umbrellas and loungers on
