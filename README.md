@@ -312,9 +312,14 @@ yours,** unless you turn on the autothrottle.
   - If you're already out on the approach side, it turns straight onto the extended centreline.
     Otherwise it flies to the field first, along the lowest way it can find (lakes and valleys
     rather than over ridges), then outbound along the approach, and turns back in towards the
-    lower ground. If it's too low to set off over the terrain, it climbs in circles first:
-    around a fixed point, so the circle doesn't drift towards the valley side, and the way
-    it's already turning (or, if it's flying straight, towards the lower ground).
+    lower ground. If it's too low to set off over the terrain, it climbs first:
+    - Low down (under 400 ft over the ground, as just after taking off), it doesn't circle.
+      It climbs out at up to about 1,200 ft/min on the nearest heading whose ground over the
+      next 3 km stays clear of a steady climb (straight ahead if that's clear, otherwise the
+      smallest turn that is), and holds that heading until there's room to circle.
+    - Otherwise it climbs in circles: around a fixed point, so the circle doesn't drift
+      towards the valley side, and the way it's already turning (or, if it's flying
+      straight, towards the lower ground).
   - It flies the outbound leg off to one side of the centreline, by the width of the turn back
     inbound, so that turn rolls out on the centreline instead of swinging a turn's width past
     it. It moves over only as far as the ground on that side allows without flying the leg any
@@ -414,6 +419,18 @@ Getting there took four fixes to the approach itself:
 - **Catching the glidepath from above:** in the mountains it turns onto the final approach high,
   and at the old descent limit (about 750 ft/min) it was still 100 ft high at minimums. Once lined
   up, it now comes down at up to about 1,300 ft/min, with full flap.
+
+Taking off from Culebra, which sits in a bowl of 100–170 m hills, and engaging the approach to
+St. Thomas at 200 ft: it used to turn at once, at 25° of bank, and fly into the hills. It now
+climbs out over the water first. Started 200 ft over the runway on its heading, then N, H, H:
+
+| Flight | Touchdown at St. Thomas 10 |
+|---|---|
+| Fast single, off runway 31 (towards the hills) | 69 kt, 80 ft/min, 5 m left, 66 m past |
+| Fast single, off runway 13 | 69 kt, 61 ft/min, 3 m left, 67 m past |
+| Trainer, off runway 31 | 50 kt, 93 ft/min, 5 m left, 15 m past |
+| Trainer, off runway 13 | 47 kt, 147 ft/min, 4 m left, 4 m short |
+| Amphibian, off runway 31 | 53 kt, 126 ft/min, 2 m left, 7 m past |
 
 ## Map
 

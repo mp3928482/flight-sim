@@ -78,6 +78,10 @@ var _replanned := false   # planned again within 15 km, once the terrain there h
 var _circle_dir := 0.0     # climbing in circles: 1 right, -1 left, 0 not circling
 var _circle_centre := Vector2.ZERO
 var _circle_r := 0.0
+var _climb_straight := false  # climbing straight ahead first, on _climb_track, while that's clear
+var _climb_track := 0.0
+var _climb_timer := 0.0
+var _turning_back := false    # in the turn back inbound, from the outbound leg, until lined up
 var _flare_h := 0.0        # wheel height (m) the flare began at
 var _flare_sink := 0.0     # sink rate (m/s) when it began
 var _roll_time := 0.0      # seconds since touchdown
@@ -193,6 +197,8 @@ func start_approach() -> void:
 	approach_phase = "POSN"
 	_replanned = false
 	_circle_dir = 0.0
+	_climb_straight = false
+	_turning_back = false
 	_safe_timer = 0.0
 	if autothrottle:
 		speed_target_kt = approach.speeds[0]
@@ -480,6 +486,7 @@ func fly(delta: float) -> void:
 	var vs_ff := 0.0   # feed-forward climb rate (glidepath)
 	var max_descent := MAX_VS
 	var bank_limit := MAX_BANK_DEG
+	var max_climb := MAX_VS
 	if lateral == "APR":
 		var g := _approach_guidance(delta)
 		if g.is_empty():
@@ -488,6 +495,7 @@ func fly(delta: float) -> void:
 		vs_ff = g.vs_ff
 		max_descent = g.max_descent
 		bank_limit = g.bank
+		max_climb = g.max_climb
 		var v := Vector2(a.linear_velocity.x, a.linear_velocity.z)
 		if v.length() > 15.0:
 			current = rad_to_deg(atan2(v.x, -v.y))
@@ -498,7 +506,7 @@ func fly(delta: float) -> void:
 	# Vertical: altitude error -> climb rate -> pitch attitude -> elevator.
 	var vs := a.linear_velocity.y
 	var kt := a.ias * 1.94384
-	var vs_cmd := clampf(vs_ff + (altitude_target - a.global_position.y) * 0.1, -max_descent, MAX_VS)
+	var vs_cmd := clampf(vs_ff + (altitude_target - a.global_position.y) * 0.1, -max_descent, max_climb)
 	# Don't climb into a stall, or dive into an overspeed (limits from the aircraft's
 	# airspeed dial: a margin over the stall, clean or with flaps, and just past the top
 	# of the green).
@@ -618,7 +626,9 @@ func _approach_guidance(delta: float) -> Dictionary:
 	var here := Vector2(p3.x, p3.z)
 	var cur_track := rad_to_deg(atan2(v.x, -v.y)) if v.length() > 15.0 else a.heading_deg()
 	var lined_up := absf(x) < 150.0 and absf(wrapf(cur_track - course, -180.0, 180.0)) < 20.0
-	var climbing_first := a.global_position.y < _safe_alt - 60.0 and phase != "GS" and phase != "LAND" \
+	# (Or under 400 ft over the ground, as just after taking off: no turns that low.)
+	var low := a.height_agl < 120.0 and not a.on_ground
+	var climbing_first := (a.global_position.y < _safe_alt - 60.0 or low) and phase != "GS" and phase != "LAND" \
 		and not (phase == "LOC" and s > -faf_d)
 	if phase == "POSN":
 		# Already lined up on the approach side: turn in. Otherwise, to the field first
@@ -641,6 +651,7 @@ func _approach_guidance(delta: float) -> Dictionary:
 		altitude_target = maxf(faf_alt, _safe_alt)
 		if s < -faf_d - 1500.0:
 			phase = "LOC"
+			_turning_back = true
 			a.notice.emit("Turning inbound")
 	if phase == "LOC" or phase == "GS" or phase == "LAND":
 		# Intercept at up to 45°, closing in proportionally within a kilometre. A turn of
@@ -650,11 +661,36 @@ func _approach_guidance(delta: float) -> Dictionary:
 		track = course - clampf(x / gain_m * 45.0, -45.0, 45.0)
 		if absf(wrapf(track - cur_track, -180.0, 180.0)) > 100.0:
 			track = cur_track - approach.turn * 60.0  # (outbound, a left turn heads to the approach's right)
-	if climbing_first:
-		# Too low to head off across the terrain: climb in circles here first, around a
-		# fixed point so the circle doesn't drift. Already turning: keep turning that way
-		# (reversing a turn in a valley is the dangerous move). Otherwise towards the
-		# side with the lower ground.
+	if climbing_first and _circle_dir == 0.0:
+		# Too low to head off across the terrain. Climb out on the heading nearest the way
+		# it's going whose ground ahead stays under a steady climb: straight ahead if that's
+		# clear. Low down (just after taking off, say) always, and on until there's room
+		# to circle: a steep turn low down, near hills, is how it would hit them.
+		# Re-checked every second.
+		_climb_timer -= delta
+		if _climb_timer <= 0.0:
+			_climb_timer = 1.0
+			var y := a.global_position.y
+			var e := _escape_heading(here, cur_track, y, 0.06)
+			var r := 1.3 * v.length_squared() / (9.81 * tan(deg_to_rad(MAX_BANK_DEG)))
+			if low or float(e[1]) >= 40.0 or (_climb_straight and _ground_around(here, 2.0 * r + 200.0) + 60.0 > y):
+				# Stay on the heading already chosen while it still clears the ground: changing
+				# its mind every second, it would weave about low down.
+				var keep := _climb_margin(here, _climb_track, y, 0.06) if _climb_straight else -INF
+				if not (keep >= 20.0 or keep >= float(e[1]) - 20.0):
+					_climb_track = e[0]
+				_climb_straight = true
+			else:
+				_climb_straight = false
+		if _climb_straight:
+			track = _climb_track
+	if not climbing_first:
+		_climb_straight = false
+		_climb_timer = 0.0
+	if climbing_first and not _climb_straight:
+		# Otherwise climb in circles here, around a fixed point so the circle doesn't
+		# drift. Already turning: keep turning that way (reversing a turn in a valley is
+		# the dangerous move). Otherwise towards the side with the lower ground.
 		if _circle_dir == 0.0:
 			var bank := atan2(-a.global_basis.x.y, a.global_basis.y.y)
 			_circle_r = maxf(1.3 * v.length_squared() / (9.81 * tan(deg_to_rad(MAX_BANK_DEG))), 300.0)
@@ -710,8 +746,9 @@ func _approach_guidance(delta: float) -> Dictionary:
 	var want_flaps := 1 if phase == "LOC" and s > -faf_d - 4000.0 else 0
 	# Slowed down, with flaps 20, for the turn back inbound: a tighter turn.
 	# (From the end of the outbound leg until lined up on the final approach.)
-	var turning_in := (phase == "OUTB" and s < -faf_d - 300.0) \
-		or (phase in ["LOC", "GS"] and s < -faf_d + 1000.0 and not lined_up)
+	if lined_up or phase not in ["LOC", "GS"]:
+		_turning_back = false
+	var turning_in := (phase == "OUTB" and s < -faf_d - 300.0) or _turning_back
 	if turning_in:
 		want_flaps = maxi(want_flaps, 2)
 	if phase == "GS" or phase == "LAND":
@@ -753,7 +790,64 @@ func _approach_guidance(delta: float) -> Dictionary:
 		if h < clampf(sink * 3.5, 4.0, 10.0):
 			_start_flare(h, sink)
 	var bank := TURN_IN_BANK_DEG if turning_in and phase != "OUTB" and not climbing_first else MAX_BANK_DEG
-	return {track = track, vs_ff = vs_ff, max_descent = max_descent, bank = bank}
+	# (Climbing out low: as steeply as it can, the speed limits permitting.)
+	var max_climb := 6.0 if _climb_straight and climbing_first else MAX_VS
+	return {track = track, vs_ff = vs_ff, max_descent = max_descent, bank = bank, max_climb = max_climb}
+
+
+## Climbing out: of the headings up to 120° either side of `track_deg`, the nearest
+## one whose ground for the next 3 km (and 100 m either side) stays under a climb of
+## `grad` from `alt` with 40 m to spare. [heading, margin]; if none, the one with the
+## most margin (how far under that climb its highest ground is).
+func _escape_heading(here: Vector2, track_deg: float, alt: float, grad: float) -> Array:
+	var world := get_tree().get_first_node_in_group("world")
+	if world == null or not world.has_method("terrain_height"):
+		return [track_deg, INF]
+	var best := [track_deg, -INF]
+	var best_score := -INF
+	for k in 17:
+		var off := 15.0 * floorf((k + 1) / 2.0) * (1.0 if k % 2 == 1 else -1.0)
+		var margin := _climb_margin(here, track_deg + off, alt, grad)
+		if margin >= 40.0:
+			return [track_deg + off, margin]
+		# (Failing that, the most margin, less 1 m for every 5° of turn.)
+		var score := margin - absf(off) * 0.2
+		if score > best_score:
+			best_score = score
+			best = [track_deg + off, margin]
+	return best
+
+
+## How far under a climb of `grad` from `alt` the highest ground is, for the next 3 km
+## along `track_deg` (and 100 m either side).
+func _climb_margin(here: Vector2, track_deg: float, alt: float, grad: float) -> float:
+	var world := get_tree().get_first_node_in_group("world")
+	if world == null or not world.has_method("terrain_height"):
+		return INF
+	var rad := deg_to_rad(track_deg)
+	var fwd := Vector2(sin(rad), -cos(rad))
+	var right := Vector2(cos(rad), sin(rad))
+	var margin := INF
+	for j in range(1, 13):
+		var d := j * 250.0
+		for side in [-100.0, 0.0, 100.0]:
+			var q: Vector2 = here + fwd * d + right * float(side)
+			margin = minf(margin, alt + d * grad - world.terrain_height(q.x, q.y))
+	return margin
+
+
+## The highest ground within `radius` of here.
+func _ground_around(here: Vector2, radius: float) -> float:
+	var world := get_tree().get_first_node_in_group("world")
+	if world == null or not world.has_method("terrain_height"):
+		return -INF
+	var top: float = world.terrain_height(here.x, here.y)
+	for k in 12:
+		var ang := TAU * k / 12.0
+		for f in [0.33, 0.67, 1.0]:
+			var q: Vector2 = here + Vector2(cos(ang), sin(ang)) * radius * float(f)
+			top = maxf(top, world.terrain_height(q.x, q.y))
+	return top
 
 
 ## Why the approach isn't stabilised at minimums (empty if it is): off the centreline,
