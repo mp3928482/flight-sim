@@ -1,0 +1,22 @@
+{
+	"name": "Western Pennsylvania",
+	"origin": [41.3765, -79.86068],
+	"airports": [
+		["Venango Regional (Franklin)", "KFKL", 41.3765, -79.86068, 469.4, 17.2, 1669.0, 44.0, "03/21"],
+		["Clarion County", "KAXQ", 41.22494, -79.44217, 444.4, 44.6, 1526.0, 23.0, "06/24"]
+	],
+	"lakes": [],
+	"sea": false,
+	"water_color": [0.07, 0.14, 0.12],
+	"rock_height": 9000.0,
+	"snow_height": 9999.0,
+	"trees": "alpine",
+	"houses": "american",
+	"wind_from": 270.0,
+	"squawk": "1200",
+	"bare_forest": 0.35,
+	"dryness": 0.25,
+	"shore_color": [0.40, 0.36, 0.27],
+	"map_heights": [400.0, 9000.0, 9999.0],
+	"imagery": {"url": "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}", "zoom": 16, "credit": "Aerial imagery: USGS The National Map"}
+}

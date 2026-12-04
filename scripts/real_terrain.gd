@@ -63,7 +63,7 @@ extends Node3D
 @export var snow_height := 2750.0
 @export var noise_seed := 1337
 @export var trees := "alpine"      # or "tropical"
-@export var houses := "alpine"     # or "caribbean"
+@export var houses := "alpine"     # or "caribbean", "american"
 @export var water_color := Color(0.06, 0.2, 0.22)  # glacial blue-green
 @export var shore_color := Color(0.44, 0.40, 0.29)
 @export var map_heights := [800.0, 1900.0, 2900.0]

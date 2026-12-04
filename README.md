@@ -3,8 +3,8 @@
 A small but real flight sim: five 6-DOF aircraft (a Cessna 172-class trainer, a
 Bonanza-class fast single, the trainer on amphibious floats, a twin turboprop and a light
 jet) with piston, turboprop and turbofan engine models, each with its own synthesised sound, wind and turbulence, raycast landing gear and float hydrodynamics, streamed real-world
-terrain draped in aerial photos, with OpenStreetMap land cover and real buildings, in two
-locations (the Swiss Alps and the Virgin Islands), lit airports and seaplane bases,
+terrain draped in aerial photos, with OpenStreetMap land cover and real buildings, in three
+locations (the Swiss Alps, the Virgin Islands and western Pennsylvania), lit airports and seaplane bases,
 day/dusk/night, an autopilot that flies approaches, an autothrottle, a moving map, a detailed
 working cockpit, a chase camera, and a HUD.
 
@@ -133,6 +133,19 @@ and Culebra and Vieques (Puerto Rico).
 - **Weather:** the easterly trade wind (the weather presets turn about it, so "Light breeze" is
   straight down runway 10), and the transponder shows the US VFR code 1200.
 
+**Western Pennsylvania (`pennsylvania`)**: the wooded Allegheny Plateau between Franklin and
+Clarion, cut by the Allegheny and Clarion river valleys.
+- **Airports:** Venango Regional at Franklin (KFKL, runway 03/21, 1,669 m, elevation 469 m /
+  1,540 ft) and Clarion County (KAXQ, 06/24, 1,526 m, elevation 444 m / 1,458 ft), 39 km (21 nm) apart:
+  Clarion is on a heading of about 115° from Franklin. Both are placed from their OpenStreetMap
+  runways (Venango's shorter crosswind runway, 12/30, is left out).
+- **Look:** USGS aerial photos (public domain), mixed hardwood forest with a few conifers,
+  farmland, Franklin, Oil City and Clarion with about 24,000 OpenStreetMap buildings in an
+  American style (asphalt-shingle roofs, sided and brick walls).
+- **Weather:** the prevailing westerly, and the US VFR code 1200 on the transponder.
+- **OpenStreetMap data:** baked from Geofabrik's Pennsylvania extract over 41.05–41.60° N,
+  80.20–79.15° W (about 88 × 61 km).
+
 **Swiss Alps (`alps`)**: real elevation around Interlaken, streamed as you fly.
 - **What you see:** Lakes Thun and Brienz, the Lauterbrunnen valley, and Eiger, Mönch and
   Jungfrau on the skyline.
@@ -207,6 +220,9 @@ curl -LO https://download.geofabrik.de/central-america-latest.osm.pbf
 uv run --with osmium --with numpy --with pillow --with scipy tools/osm_bake.py central-america-latest.osm.pbf \
     --bbox 17.62,-65.62,18.80,-64.25 --zoom 13 --coast --no-rivers --min-peak 150 --flat-roofs \
     --out data/locations/usvi/osm
+curl -LO https://download.geofabrik.de/north-america/us/pennsylvania-latest.osm.pbf
+uv run --with osmium --with numpy --with pillow tools/osm_bake.py pennsylvania-latest.osm.pbf \
+    --bbox 41.05,-80.20,41.60,-79.15 --min-peak 450 --out data/locations/pennsylvania/osm
 ```
 `--coast` builds the land/sea mask from the coastline, for islands and coasts; `--flat-roofs`
 gives buildings flat roofs unless OpenStreetMap says otherwise. The bake prints every runway it
@@ -469,6 +485,8 @@ touching the autothrottle (approach mode turns it on):
 | Fast single, St. Thomas to Beef Island 07 | (turned straight in) | 68 kt, 100 ft/min, 4 m left, 64 m past | 364 m past |
 | Amphibian, St. Thomas to Beef Island 07 (40 km) | (turned straight in) | 53 kt, 103 ft/min, 3 m left, 17 m past | 200 m past |
 | Trainer, St. Thomas to Beef Island 07 | (turned straight in) | 49 kt, 101 ft/min, 6 m left, 17 m past | 172 m past |
+| Trainer, Franklin (KFKL) to Clarion 24, 45° crosswind | overhead, then outbound and back | 48 kt, 118 ft/min, 6 m left, 1 m past | 145 m past, on the centreline |
+| Fast single, Clarion (KAXQ) to Franklin 21 | overhead, then outbound and back | 68 kt, 111 ft/min, 7 m left, 79 m past | 400 m past, on the centreline |
 
 Getting there took four fixes to the approach itself:
 - **Autothrottle:** without it, every approach reached 100 ft too fast or too high to land.

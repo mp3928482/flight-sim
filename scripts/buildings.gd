@@ -7,7 +7,7 @@ extends RefCounted
 
 const SHADER := preload("res://shaders/building.gdshader")
 
-## Roof colours (and wall tints) for each style of houses ("alpine", "caribbean").
+## Roof colours (and wall tints) for each style of houses ("alpine", "caribbean", "american").
 const STYLES := {
 	"alpine": {
 		roofs = [Color(0.42, 0.2, 0.14), Color(0.27, 0.27, 0.29), Color(0.36, 0.26, 0.2), Color(0.5, 0.27, 0.18)],
@@ -20,6 +20,13 @@ const STYLES := {
 		walls = [Color(1, 1, 1), Color(1, 0.93, 0.6), Color(1, 0.72, 0.64), Color(0.7, 0.92, 0.8),
 			Color(0.72, 0.86, 1.0), Color(1, 0.84, 0.68)],
 		flat = Color(0.8, 0.79, 0.76),
+	},
+	"american": {
+		# Asphalt shingles and the odd red metal barn roof; vinyl siding and brick.
+		roofs = [Color(0.22, 0.22, 0.23), Color(0.31, 0.28, 0.25), Color(0.17, 0.18, 0.2), Color(0.5, 0.18, 0.13)],
+		walls = [Color(0.95, 0.95, 0.93), Color(0.9, 0.87, 0.78), Color(0.78, 0.8, 0.8), Color(0.72, 0.8, 0.86),
+			Color(0.93, 0.89, 0.72), Color(0.6, 0.3, 0.22)],
+		flat = Color(0.5, 0.5, 0.49),
 	},
 }
 

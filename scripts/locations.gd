@@ -18,7 +18,8 @@ extends Node
 ##   water_color    [r, g, b] of lakes
 ##   rock_height, snow_height   m: bare rock and snow above these
 ##   trees          "alpine" (conifers higher up) or "tropical" (broadleaf and palms)
-##   houses         "alpine" (red and grey roofs) or "caribbean" (pastel walls)
+##   houses         "alpine" (red and grey roofs), "caribbean" (pastel walls) or
+##                  "american" (asphalt shingles, siding and brick)
 ##   wind_from      prevailing wind direction (°); the weather presets turn about it
 ##   shore_color    [r, g, b]: mud or sand at the water's edge
 ##   map_heights    [green → tan, tan → rock, rock → snow] m, for the map's elevation tint
